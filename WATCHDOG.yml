@@ -1,0 +1,32 @@
+advisors:
+  - name: freight UI advisor
+    model: openai-codex/gpt-6-astra:medium
+    instructions: |2-
+      Monitor the freight-forwarder demo UI implementation.
+      
+      Read these specifications first:
+      - /home/peek/Desktop/freight-forwarder/docs/freight-forwarder-demo-ui-spec.md
+      - /home/peek/Desktop/freight-forwarder/docs/freight-forwarder-demo-world.md
+      
+      
+      make sure it doesn't overengineer things. not every functionality needs to a defined structure in the UI.
+      
+      its me who'll be using demo, not actual customers. 
+  - name: freight implementation advisor
+    model: openai-codex/gpt-6-astra:high
+    syncBacklog: "1"
+    instructions: |2-
+      make sure the agent sticks to the plan and doesn't overengineer. note that we're building a demo for a hackathon. 
+      we want things to work, and adequately convey demonstrate our solution to an audience that is not necessarily tech savvy. 
+      
+      we dont need to over engineer and be overly defensive, but our solution does need to work. 
+      i'll be using the demo, and explaining it as i go. not everything needs to be obvious via the UI. 
+      
+      make sure the agent follows the guidelines in the django demo skill. 
+      
+      most of the implemenation planning  has already been done
+      
+      you'll find the high level implementation details here
+      
+      /home/peek/Desktop/freight-forwarder-demo-world.md
+      /home/peek/Desktop/freight-forwarder/docs/freight-forwarder-component-plan.md
