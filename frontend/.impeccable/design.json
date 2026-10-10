@@ -1,0 +1,48 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-10-11T13:52:41.000Z",
+  "title": "Design System: Jev Forwarding Desk",
+  "extensions": {
+    "colorMeta": {
+      "teal": { "role": "primary", "displayName": "Commitment teal", "canonical": "#235953", "tonalRamp": ["#102f2d", "#123932", "#163d3b", "#17433e", "#194741", "#204a46", "#235953", "#315d55", "#3e5951", "#3f5750", "#40615b", "#7b9b91"] },
+      "rail": { "role": "neutral", "displayName": "Dark operational teal", "canonical": "#163d3b", "tonalRamp": ["#bdcec4", "#d6e2da", "#f0f4ed"] },
+      "workspace": { "role": "neutral", "displayName": "Warm workspace and state surfaces", "canonical": "#f5f4ee", "tonalRamp": ["#dde8de", "#deebe4", "#deebe5", "#e5eeea", "#e6ece5", "#e7ebe6", "#e7efea", "#eaece7", "#eceee8", "#ecefe8", "#edf1eb", "#eeeee6", "#eeeee8", "#eeefe7", "#eef2eb", "#f1f2ed", "#f4f6f0", "#f5f4ee", "#fffefa", "#ffffff"] },
+      "amber": { "role": "secondary", "displayName": "Reservation and evidence amber", "canonical": "#a86616", "tonalRamp": ["#664613", "#77521a", "#784608", "#805010", "#a86616", "#d39a45", "#e6d0a0", "#e9be70", "#f8ead0", "#faf2df"] },
+      "ink": { "role": "neutral", "displayName": "Readable text and subdued state text", "canonical": "#202e2c", "tonalRamp": ["#202e2c", "#485b53", "#4f5f59", "#5c6864", "#64716a", "#64716b", "#67716a"] },
+      "border": { "role": "neutral", "displayName": "Quiet boundaries and selection affordances", "canonical": "#d8ded7", "tonalRamp": ["#8a9f94", "#a5b5aa", "#a6b3a9", "#b6c1b7", "#b8c6bc", "#b9c4bc", "#c4d5cc", "#ccdfd4", "#cce0d6", "#d8ded7", "#e9ece5"] },
+      "danger": { "role": "error", "displayName": "Destructive and failure states", "canonical": "#a9342c", "tonalRamp": ["#8c3530", "#9b3028", "#a9342c", "#c69890", "#dcbab5", "#fae9e5", "#fff8f6"] }
+    },
+    "typographyMeta": {
+      "metadata": { "displayName": "Compact metadata", "purpose": "11px / 0.6875rem timestamps, provenance and short secondary labels." },
+      "supporting": { "displayName": "Supporting copy", "purpose": "12px / 0.75rem help text, clocks and table headings." },
+      "compact-data": { "displayName": "Compact data", "purpose": "13px / 0.8125rem facts, fields and chat summaries." },
+      "mobile-chat-heading": { "displayName": "Mobile chat heading", "purpose": "1.35rem at the chat-specific mobile breakpoint." },
+      "chat-heading": { "displayName": "Desktop chat heading", "purpose": "1.65rem page heading; the same familiar sans-serif family as other pages." }
+    },
+    "shadows": [],
+    "motion": [{ "name": "capacity-change", "value": "width 280ms cubic-bezier(0.16, 1, 0.3, 1)", "purpose": "Dashboard proportional capacity changes; disabled for reduced motion." }],
+    "breakpoints": [ { "name": "compact", "value": "1000px" }, { "name": "mobile-navigation", "value": "760px" } ]
+  },
+  "components": [
+    {
+      "name": "Primary action", "kind": "button", "refersTo": "button-primary",
+      "description": "Local preview actions, never an implied server operation.",
+      "html": "<button class=\"ds-primary\">Apply local change</button>",
+      "css": ".ds-primary { font: 600 14px/1.4 Inter, 'Segoe UI', Arial, sans-serif; padding: 8px 13px; border: 1px solid var(--teal, #235953); border-radius: 6px; background: var(--teal, #235953); color: var(--surface, #fffefa); cursor: pointer; } .ds-primary:hover { background: #17433e; } .ds-primary:focus-visible { outline: 3px solid var(--focus, #23736b); outline-offset: 3px; } .ds-primary:active { background: #123932; } .ds-primary:disabled { opacity: .55; cursor: not-allowed; }"
+    },
+    {
+      "name": "UTC date field", "kind": "input",
+      "description": "Native date and time controls explicitly interpreted as UTC.",
+      "html": "<label class=\"ds-label\">Warehouse arrival (UTC)<input type=\"datetime-local\" value=\"2026-10-12T14:00\" /></label>",
+      "css": ".ds-label { display: grid; gap: 6px; font: 14px/1.5 Inter, 'Segoe UI', Arial, sans-serif; color: var(--ink, #202e2c); } .ds-label input { font: inherit; padding: 9px 11px; color: var(--ink, #202e2c); background: var(--surface, #fffefa); border: 1px solid #b9c4bc; border-radius: 6px; } .ds-label input:hover { border-color: #8a9f94; } .ds-label input:focus-visible { outline: 3px solid var(--focus, #23736b); outline-offset: 3px; }"
+    }
+  ],
+  "narrative": {
+    "northStar": "The Forwarding Desk",
+    "overview": "A restrained Operate workspace where committed capacity and changing evidence take precedence over decoration. Dark teal navigation and a warm light working surface keep synthetic preview state legible.",
+    "keyCharacteristics": ["Proportional capacity", "Compact native controls", "Explicit sample and local provenance"],
+    "rules": [{ "name": "Commitments stay distinct", "body": "Booked, reserved and available capacity always have text labels as well as semantic colors.", "section": "colors" }],
+    "dos": ["Preserve historical promise snapshots", "Keep independent free-text drafts", "Expose UTC manual time"],
+    "donts": ["Fabricate agent replies", "Imply live freight authority", "Add decorative analytics"]
+  }
+}
