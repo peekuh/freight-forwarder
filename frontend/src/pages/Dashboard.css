@@ -279,7 +279,8 @@
   font-weight: 550;
 }
 
-.dashboard-status-offered {
+.dashboard-status-quoted,
+.dashboard-status-reserved {
   color: #805010;
 }
 
@@ -355,6 +356,7 @@
   font-size: 12px;
   line-height: 1.6;
   color: #805010;
+  overflow-wrap: anywhere;
 }
 
 .dashboard-estimates {
@@ -416,19 +418,19 @@
   color: var(--muted);
 }
 
-.dashboard-source-local,
-.dashboard-source-sample {
+.dashboard-source-live,
+.dashboard-source-seed {
   padding: 2px 5px;
   border-radius: 3px;
   font-weight: 600;
 }
 
-.dashboard-source-local {
+.dashboard-source-live {
   color: var(--teal);
   background: #e7efea;
 }
 
-.dashboard-source-sample {
+.dashboard-source-seed {
   color: var(--muted);
   background: #eeeee8;
 }
