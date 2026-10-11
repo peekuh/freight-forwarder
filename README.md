@@ -49,6 +49,8 @@ npm run dev -- --port 5467 --strictPort
 
 ## Operate the demo
 
+Use the [operator runbook](docs/demo-runbook.md) for copy-paste requests and exact UI steps for all five scenarios.
+
 Use Chats to create independent shipper conversations and paste requirements. Include volume, route, pickup zone, cargo-ready time, and latest delivery. Requests such as asking for a quote, changing a deadline, and accepting a named reservation go through chat.
 
 Use Events for confirmed booking cancellation, updated collection evidence/costs, schedule updates, and manual time advancement. Those change facts, not agent decisions. Dashboard shows the enquiries, actual progress, and booked/reserved/available capacity.
