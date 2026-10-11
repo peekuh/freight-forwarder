@@ -8,11 +8,12 @@ from threading import Barrier
 from unittest import skipUnless
 
 from django.db import close_old_connections, connection
+from django.db.migrations.executor import MigrationExecutor
 from django.test import TestCase, TransactionTestCase
 
 from core.errors import DomainError
 from . import services as service
-from .models import Booking, Chat, CommandReceipt, Event, FulfilmentEstimate, Inquiry, Message, Proposal, Quote, Reservation
+from .models import Booking, Chat, CommandReceipt, ContainerDeparture, Event, FulfilmentEstimate, Inquiry, Message, Proposal, Quote, Reservation, World
 from .seed import START, seed_demo
 
 
@@ -25,12 +26,12 @@ class DomainHelpers:
         self.world, _ = seed_demo("competition")
         self.run = str(self.world.run_id)
 
-    def customer(self, name="A", volume=4, *, interpret=True):
+    def customer(self, name="A", volume=4, *, interpret=True, origin="Singapore", destination="Rotterdam"):
         chat_id = service.create_chat(self.run, command_id(), name)["entityId"]
-        received = service.receive_message(self.run, chat_id, f"Please collect {volume} m³ from Z1 on R1, ready today at 09:00 UTC; deliver by 20 October at 18:00 UTC.", command_id())
+        received = service.receive_message(self.run, chat_id, f"Please collect {volume} m³ from {origin} to {destination}, pickup zone Z1, ready today at 09:00 UTC; deliver by 20 October at 18:00 UTC.", command_id())
         inquiry = Inquiry.objects.get(chat_id=chat_id)
         if interpret:
-            service.update_requirements(self.run, inquiry.id, [received["entityId"]], {"volume": volume, "route": "R1", "pickupZone": "Z1", "cargoReadyAt": service.iso(START), "latestDeliveryAt": "2026-10-20T18:00:00Z"}, f"{volume} m³ on R1.")
+            service.update_requirements(self.run, inquiry.id, [received["entityId"]], {"volume": volume, "origin": origin, "destination": destination, "pickupZone": "Z1", "cargoReadyAt": service.iso(START), "latestDeliveryAt": "2026-10-20T18:00:00Z"}, f"{volume} m³ from {origin} to {destination}.")
         return inquiry, received["entityId"]
 
     def offer(self, inquiry, container="C1", *, confirm=True):
@@ -41,17 +42,17 @@ class DomainHelpers:
         service.record_proposal(self.run, inquiry.id, container)
         return service.send_quote(self.run, inquiry.id, container, command_id())
 
-    def policy(self, allows=(), waits=()):
+    def policy(self, allows=(), waits=(), containers=None):
         allows = set(allows)
         waits = set(waits)
         decisions = []
         for inquiry in Inquiry.objects.filter(run_id=self.run).exclude(status__in=["closed", "booked"]):
             action = "allow" if inquiry.id in allows else "wait" if inquiry.id in waits else "needs_evidence"
-            decisions.append({"inquiryId": inquiry.id, "containerId": "C1", "action": action, "reason": f"Test-reviewed evidence supports {action}."})
+            decisions.append({"inquiryId": inquiry.id, "containerId": (containers or {}).get(inquiry.id, "C1"), "action": action, "reason": f"Test-reviewed evidence supports {action}."})
         return service.publish_policy(self.run, service.get_world().allocation_revision, decisions, "Reviewed current commercial facts.")
 
     def hold(self, inquiry, quote):
-        self.policy(allows=[inquiry.id])
+        self.policy(allows=[inquiry.id], containers={inquiry.id: quote["containerId"]})
         return service.reserve_space(self.run, inquiry.id, quote["id"], command_id())
 
     def assert_domain_error(self, code, function, *args, **kwargs):
@@ -213,7 +214,7 @@ class FreightInvariantTests(DomainHelpers, TestCase):
         a, _ = self.customer("A", 4)
         self.offer(a)
         b, message_id = self.customer("B", 6, interpret=False)
-        service.update_requirements(self.run, b.id, [message_id], {"volume": 6, "route": "R1", "latestDeliveryAt": "2026-10-20T18:00:00Z"}, "Cargo readiness remains unknown; ask customer.")
+        service.update_requirements(self.run, b.id, [message_id], {"volume": 6, "origin": "Singapore", "destination": "Rotterdam", "latestDeliveryAt": "2026-10-20T18:00:00Z"}, "Cargo readiness remains unknown; ask customer.")
         self.assertFalse(service.get_agent_context(self.run)["outstandingAssessments"])
         self.policy(allows=[a.id])
 
@@ -428,6 +429,31 @@ class FreightInvariantTests(DomainHelpers, TestCase):
         self.hold(inquiry, quote)
         self.assertEqual(service.snapshot()["containers"][0]["available"], 1)
 
+    def test_option_refresh_keeps_rejected_departure_assessed_before_reserving_alternative(self):
+        self.world, _ = seed_demo("collection-delay")
+        self.run = str(self.world.run_id)
+        inquiry, _ = self.customer()
+        service.prepare_options(self.run, inquiry.id)
+        estimate = inquiry.estimates.get(container_id="C1")
+        service.update_estimate(self.run, estimate.id, command_id(), {
+            "status": "confirmed", "warehouseArrivalAt": "2026-10-12T18:00:00Z",
+        })
+        self.assertTrue(service.get_agent_context(self.run)["outstandingAssessments"])
+        options = service.prepare_options(self.run, inquiry.id)
+        proposals = {value["containerId"]: value for value in options["proposals"]}
+        self.assertEqual(set(proposals), {"C1", "C2"})
+        self.assertFalse(proposals["C1"]["feasible"])
+        self.assertTrue(proposals["C2"]["feasible"])
+        self.assertFalse(service.get_agent_context(self.run)["outstandingAssessments"])
+        quote = service.send_quote(self.run, inquiry.id, "C2", command_id())
+        service.publish_policy(self.run, service.get_world().allocation_revision, [
+            {"inquiryId": inquiry.id, "containerId": "C1", "action": "wait", "reason": "Confirmed collection misses cutoff."},
+            {"inquiryId": inquiry.id, "containerId": "C2", "action": "allow", "reason": "Collection and delivery meet the request."},
+        ], "The alternate departure is supported by current evidence.")
+        hold = service.reserve_space(self.run, inquiry.id, quote["id"], command_id())
+        self.assertEqual(hold["containerId"], "C2")
+        self.assertFalse(Reservation.objects.filter(inquiry=inquiry, container_id="C1").exists())
+
     def test_collection_delay_requires_feasible_alternative_and_preserves_history(self):
         self.world, _ = seed_demo("collection-delay")
         self.run = str(self.world.run_id)
@@ -447,7 +473,7 @@ class FreightInvariantTests(DomainHelpers, TestCase):
 
     def test_missing_readiness_and_unprofitable_budget_never_make_firm_offer(self):
         inquiry, message_id = self.customer(interpret=False)
-        service.update_requirements(self.run, inquiry.id, [message_id], {"volume": 4, "route": "R1", "latestDeliveryAt": "2026-10-20T18:00:00Z", "budgetMinor": 30000}, "Missing readiness and insufficient budget")
+        service.update_requirements(self.run, inquiry.id, [message_id], {"volume": 4, "origin": "Singapore", "destination": "Rotterdam", "latestDeliveryAt": "2026-10-20T18:00:00Z", "budgetMinor": 30000}, "Missing readiness and insufficient budget")
         service.ensure_estimates(self.run, inquiry.id)
         proposal = service.record_proposal(self.run, inquiry.id, "C1")
         self.assertFalse(proposal["complete"])
@@ -480,6 +506,10 @@ class FreightInvariantTests(DomainHelpers, TestCase):
                 first_world, _ = seed_demo(scenario)
                 first_run = first_world.run_id
                 self.assertEqual(service.snapshot()["containers"][0]["available"], available)
+                containers = {value["id"]: value for value in service.snapshot()["containers"]}
+                self.assertEqual((containers["C3"]["origin"], containers["C3"]["destination"], containers["C3"]["available"]), ("Mumbai", "Dubai", 30))
+                self.assertEqual((containers["C4"]["origin"], containers["C4"]["destination"], containers["C4"]["available"]), ("Shanghai", "Hamburg", 30))
+                self.assertEqual(set(service.get_agent_context(str(first_run))["demandProfiles"]), {"R1", "R2", "R3"})
                 self.assertFalse(Message.objects.filter(sender="forwarder").exists())
                 self.assertFalse(Inquiry.objects.exclude(status="booked").exists())
                 for booking in Booking.objects.all():
@@ -536,6 +566,157 @@ class FreightInvariantTests(DomainHelpers, TestCase):
         self.assertNotIn("INTERNAL-COMPARISON", caught.exception.message)
 
 
+class LaneBoundaryTests(DomainHelpers, TestCase):
+    def test_missing_endpoints_are_nullable_and_have_no_candidates_or_provider_evidence(self):
+        inquiry, message = self.customer(interpret=False)
+        service.update_requirements(self.run, inquiry.id, [message], {
+            "volume": 4, "cargoReadyAt": service.iso(START), "latestDeliveryAt": "2026-10-20T18:00:00Z",
+        }, "Endpoints not supplied.")
+        context = service.get_agent_context(self.run, inquiry.id)
+        self.assertIsNone(context["requirements"]["origin"])
+        self.assertIsNone(context["requirements"]["destination"])
+        self.assertEqual(context["candidates"], [])
+        self.assertEqual(context["containers"], [])
+        self.assertEqual(context["demandProfiles"], {})
+        self.assertEqual({route["route"] for route in context["availableRoutes"]}, {"R1", "R2", "R3"})
+        self.assertEqual(service.ensure_estimates(self.run, inquiry.id), [])
+        proposal = service.record_proposal(self.run, inquiry.id, "C1")
+        self.assertFalse(proposal["complete"])
+        self.assert_domain_error("infeasible_proposal", service.send_quote, self.run, inquiry.id, "C1", command_id())
+        self.assertFalse(Reservation.objects.filter(inquiry=inquiry).exists())
+        self.assert_domain_error("allocation_capacity_conflict", self.policy, allows=[inquiry.id])
+        payload = self.client.get("/api/state").json()
+        saved = next(item for item in payload["inquiries"] if item["id"] == inquiry.id)
+        self.assertIsNone(saved["origin"])
+        self.assertIsNone(saved["destination"])
+        message = service.receive_message(self.run, inquiry.chat_id, "Origin Mumbai, destination Dubai.", command_id())["entityId"]
+        service.update_requirements(self.run, inquiry.id, [message], {"origin": "Mumbai", "destination": "Dubai"}, "Endpoints supplied.")
+        quote = self.offer(inquiry, "C3")
+        hold = self.hold(inquiry, quote)
+        self.assertEqual(hold["containerId"], "C3")
+        self.assertEqual(hold["expiresAt"], service.iso(START + timedelta(minutes=5)))
+
+    def test_matching_is_normalized_directional_and_never_fuzzy(self):
+        inquiry, _ = self.customer(origin="  mUMBAI  ", destination="  dUbAi ")
+        self.assertEqual([item["id"] for item in service.get_agent_context(self.run, inquiry.id)["candidates"]], ["C3"])
+        self.assertEqual([item["containerId"] for item in service.ensure_estimates(self.run, inquiry.id)], ["C3"])
+        for origin, destination in (("Dubai", "Mumbai"), ("Mumba", "Dubai"), ("Mumbai", "Unsupported")):
+            with self.subTest(origin=origin, destination=destination):
+                message = service.receive_message(self.run, inquiry.chat_id, f"Amend to {origin} -> {destination}", command_id())["entityId"]
+                service.update_requirements(self.run, inquiry.id, [message], {"origin": origin, "destination": destination}, "Customer endpoints retained.")
+                self.assertEqual(service.get_agent_context(self.run, inquiry.id)["candidates"], [])
+                self.assertEqual(service.ensure_estimates(self.run, inquiry.id), [])
+                saved = Inquiry.objects.get(pk=inquiry.id)
+                self.assertEqual((saved.origin, saved.destination), (origin, destination))
+        # Ordinary text, not a city registry; interior whitespace normalizes too.
+        ContainerDeparture.objects.filter(pk="C3").update(origin="New   Port", destination="Other Port")
+        message = service.receive_message(self.run, inquiry.chat_id, "New Port to Other Port", command_id())["entityId"]
+        service.update_requirements(self.run, inquiry.id, [message], {"origin": " new  PORT ", "destination": "OTHER    port"}, "Exact normalized text.")
+        self.assertEqual([item["id"] for item in service.get_agent_context(self.run, inquiry.id)["candidates"]], ["C3"])
+
+    def test_unsupported_lane_cannot_quote_hold_or_block_other_lane_assessments(self):
+        unknown, _ = self.customer("Unsupported", origin="Atlantis", destination="Dubai")
+        known, _ = self.customer("Supported", origin="Shanghai", destination="Hamburg")
+        quote = self.offer(known, "C4")
+        self.assertEqual(service.ensure_estimates(self.run, unknown.id), [])
+        proposal = service.record_proposal(self.run, unknown.id, "C4")
+        self.assertFalse(proposal["feasible"])
+        self.assert_domain_error("infeasible_proposal", service.send_quote, self.run, unknown.id, "C4", command_id())
+        self.assertFalse(service.get_agent_context(self.run)["outstandingAssessments"])
+        self.policy(allows=[known.id], containers={known.id: "C4"})
+        hold = service.reserve_space(self.run, known.id, quote["id"], command_id())
+        self.assertEqual(hold["containerId"], "C4")
+        self.assertFalse(Quote.objects.filter(inquiry=unknown).exists())
+        self.assertFalse(Reservation.objects.filter(inquiry=unknown).exists())
+        payload = self.client.get("/api/state").json()
+        saved = next(item for item in payload["inquiries"] if item["id"] == unknown.id)
+        self.assertEqual((saved["origin"], saved["destination"]), ("Atlantis", "Dubai"))
+
+    def test_separate_lanes_quote_reserve_and_book_without_sharing_capacity(self):
+        a, _ = self.customer("Mumbai customer", 4, origin="Mumbai", destination="Dubai")
+        b, _ = self.customer("Shanghai customer", 5, origin="Shanghai", destination="Hamburg")
+        qa, qb = self.offer(a, "C3"), self.offer(b, "C4")
+        for inquiry, quote, container, origin, destination, route in (
+            (a, qa, "C3", "Mumbai", "Dubai", "R2"),
+            (b, qb, "C4", "Shanghai", "Hamburg", "R3"),
+        ):
+            with self.subTest(container=container):
+                self.assertEqual((quote["origin"], quote["destination"], quote["terms"]["route"]), (origin, destination, route))
+                self.assertIn(f"from {origin} to {destination}", quote["terms"]["scope"])
+                self.assertNotIn("Singapore", quote["terms"]["scope"])
+                self.assertNotIn("Rotterdam", quote["terms"]["scope"])
+                context = service.get_agent_context(self.run, inquiry.id)
+                self.assertEqual(set(context["demandProfiles"]), {route})
+                self.assertEqual({item["containerId"] for item in context["estimates"]}, {container})
+        self.policy(allows=[a.id, b.id], containers={a.id: "C3", b.id: "C4"})
+        ha = service.reserve_space(self.run, a.id, qa["id"], command_id())
+        # The coarse world review guard remains; it does not confuse lane capacity.
+        self.assert_domain_error("allocation_review", service.reserve_space, self.run, b.id, qb["id"], command_id())
+        self.policy(allows=[b.id], containers={b.id: "C4"})
+        hb = service.reserve_space(self.run, b.id, qb["id"], command_id())
+        for inquiry, hold in ((a, ha), (b, hb)):
+            message = service.receive_message(self.run, inquiry.chat_id, f"Accept {hold['id']}", command_id())["entityId"]
+            booking = service.confirm_booking(self.run, inquiry.id, hold["id"], message, command_id())
+            self.assertEqual(booking["containerId"], hold["containerId"])
+        payload = self.client.get("/api/state").json()
+        containers = {item["id"]: item for item in payload["containers"]}
+        self.assertEqual((containers["C1"]["available"], containers["C3"]["available"], containers["C4"]["available"]), (6, 26, 25))
+        self.assertEqual((containers["C3"]["origin"], containers["C3"]["destination"]), ("Mumbai", "Dubai"))
+        quote = next(item for item in payload["quotes"] if item["id"] == qb["id"])
+        self.assertEqual((quote["origin"], quote["destination"]), ("Shanghai", "Hamburg"))
+
+    def test_cross_lane_proposal_and_policy_cannot_authorize_wrong_departure(self):
+        inquiry, _ = self.customer(origin="Mumbai", destination="Dubai")
+        self.offer(inquiry, "C3")
+        bad = service.record_proposal(self.run, inquiry.id, "C1")
+        self.assertFalse(bad["feasible"])
+        self.assert_domain_error("infeasible_proposal", service.send_quote, self.run, inquiry.id, "C1", command_id())
+        self.assert_domain_error("allocation_capacity_conflict", self.policy, allows=[inquiry.id])
+        self.assertFalse(Reservation.objects.filter(inquiry=inquiry).exists())
+
+    def test_reservation_requires_immutable_quote_endpoints_to_match_the_departure(self):
+        inquiry, _ = self.customer(origin="Mumbai", destination="Dubai")
+        quote = self.offer(inquiry, "C3")
+        self.policy(allows=[inquiry.id], containers={inquiry.id: "C3"})
+        saved = Quote.objects.get(pk=quote["id"])
+        saved.terms = {**saved.terms, "origin": "Shanghai", "destination": "Hamburg"}
+        saved.save(update_fields=["terms"])
+        self.assert_domain_error("stale_quote", service.reserve_space, self.run, inquiry.id, quote["id"], command_id())
+        self.assertFalse(Reservation.objects.filter(inquiry=inquiry).exists())
+
+    def test_endpoint_amendment_invalidates_offer_but_preserves_historical_quote_and_hold(self):
+        inquiry, _ = self.customer(origin="Mumbai", destination="Dubai")
+        original = self.offer(inquiry, "C3")
+        message = service.receive_message(self.run, inquiry.chat_id, "Instead ship Shanghai to Hamburg.", command_id())["entityId"]
+        service.update_requirements(self.run, inquiry.id, [message], {"origin": "Shanghai", "destination": "Hamburg"}, "Amended endpoints.")
+        self.assert_domain_error("stale_proposal", service.send_quote, self.run, inquiry.id, "C3", command_id())
+        self.assertEqual([item["containerId"] for item in service.ensure_estimates(self.run, inquiry.id)], ["C4"])
+        quote = self.offer(inquiry, "C4")
+        hold = self.hold(inquiry, quote)
+        message = service.receive_message(self.run, inquiry.chat_id, "Origin is now Mumbai.", command_id())["entityId"]
+        service.update_requirements(self.run, inquiry.id, [message], {"origin": "Mumbai"}, "New request cannot revoke an existing hold.")
+        context = service.get_agent_context(self.run, inquiry.id)
+        self.assertEqual({item["id"] for item in context["quotes"]}, {original["id"], quote["id"]})
+        self.assertEqual(context["reservations"][0]["id"], hold["id"])
+        self.assertEqual(Reservation.objects.get(pk=hold["id"]).status, "active")
+        quote = next(item for item in service.snapshot()["quotes"] if item["id"] == quote["id"])
+        self.assertEqual((quote["origin"], quote["destination"]), ("Shanghai", "Hamburg"))
+        self.assertEqual((Quote.objects.get(pk=original["id"]).terms["origin"], Quote.objects.get(pk=original["id"]).terms["destination"]), ("Mumbai", "Dubai"))
+
+    def test_sparse_null_endpoint_patch_and_removed_route_boundary(self):
+        inquiry, _ = self.customer(origin="Mumbai", destination="Dubai")
+        message = service.receive_message(self.run, inquiry.chat_id, "Destination undecided.", command_id())["entityId"]
+        self.assert_domain_error("invalid_input", service.update_requirements, self.run, inquiry.id, [message], {"route": "R1"}, "Obsolete patch")
+        self.assert_domain_error("invalid_input", service.update_requirements, self.run, inquiry.id, [message], {"destination": "   "}, "Empty patch")
+        service.update_requirements(self.run, inquiry.id, [message], {"destination": None}, "Ask for destination.")
+        saved = Inquiry.objects.get(pk=inquiry.id)
+        self.assertEqual(saved.origin, "Mumbai")
+        self.assertEqual(saved.destination, "")
+        self.assertEqual(saved.volume, Decimal("4"))
+        self.assertEqual(service.ensure_estimates(self.run, inquiry.id), [])
+        self.assertIsNone(service.get_agent_context(self.run, inquiry.id)["requirements"]["destination"])
+
+
 @skipUnless(connection.vendor == "postgresql", "Row-lock race requires PostgreSQL.")
 class CapacityRaceTests(DomainHelpers, TransactionTestCase):
     def test_parallel_feasible_permissions_cannot_skip_new_commitment_review(self):
@@ -585,3 +766,76 @@ class CapacityRaceTests(DomainHelpers, TransactionTestCase):
             self.assertEqual(first.result(timeout=20), second.result(timeout=20))
         self.assertEqual(Reservation.objects.filter(status="active").count(), 1)
         self.assertEqual(CommandReceipt.objects.filter(run_id=self.run, command_id=command).count(), 1)
+
+
+class LaneMigrationTests(DomainHelpers, TransactionTestCase):
+    def test_current_world_commitments_inputs_and_quote_terms_survive_cutover(self):
+        inquiry, _ = self.customer("Live user")
+        quote = self.offer(inquiry)
+        hold = self.hold(inquiry, quote)
+        pending = service.receive_message(self.run, inquiry.chat_id, "Please keep my existing booking discussion.", command_id())["entityId"]
+        before = service.get_world()
+        before_bookings = set(Booking.objects.values_list("id", flat=True))
+        before_messages = set(Message.objects.values_list("id", flat=True))
+        original_terms = dict(Quote.objects.get(pk=quote["id"]).terms)
+        executor = MigrationExecutor(connection)
+        current_targets = executor.loader.graph.leaf_nodes()
+        self.addCleanup(lambda: MigrationExecutor(connection).migrate(current_targets))
+        legacy_target = [("freight", "0001_initial")]
+        executor.migrate(legacy_target)
+        legacy = executor.loader.project_state(legacy_target).apps
+        LegacyInquiry = legacy.get_model("freight", "Inquiry")
+        LegacyQuote = legacy.get_model("freight", "Quote")
+        LegacyBooking = legacy.get_model("freight", "Booking")
+        LegacyWorld = legacy.get_model("freight", "World")
+        LegacyReceipt = legacy.get_model("freight", "CommandReceipt")
+        LegacyInquiry.objects.update(route="R1")
+        legacy_chat = legacy.get_model("freight", "Chat").objects.create(run_id=self.run, shipper="Unmapped historical inquiry")
+        unknown = LegacyInquiry.objects.create(run_id=self.run, chat=legacy_chat, route="Unmapped")
+        for value in LegacyQuote.objects.all():
+            terms = dict(value.terms)
+            terms.pop("origin")
+            terms.pop("destination")
+            value.terms = terms
+            value.save(update_fields=["terms"])
+        for value in LegacyBooking.objects.all():
+            provenance = dict(value.provenance)
+            provenance["terms"].pop("origin")
+            provenance["terms"].pop("destination")
+            value.provenance = provenance
+            value.save(update_fields=["provenance"])
+        for value in LegacyReceipt.objects.filter(operation="quote.send"):
+            result = dict(value.result)
+            result.pop("origin")
+            result.pop("destination")
+            result["terms"].pop("origin")
+            result["terms"].pop("destination")
+            value.result = result
+            value.save(update_fields=["result"])
+        config = dict(before.provider_config)
+        profile = config.pop("demandProfiles")["R1"]
+        config["demandProfile"] = {"route": "R1", **profile}
+        LegacyWorld.objects.filter(pk=1).update(provider_config=config)
+        legacy.get_model("freight", "ContainerDeparture").objects.filter(id__in=["C3", "C4"]).delete()
+        executor = MigrationExecutor(connection)
+        executor.migrate(current_targets)
+        after = service.get_world()
+        self.assertEqual(str(after.run_id), self.run)
+        self.assertEqual(after.now, before.now)
+        self.assertEqual(after.scenario_id, before.scenario_id)
+        self.assertEqual(set(Booking.objects.values_list("id", flat=True)), before_bookings)
+        self.assertEqual(set(Message.objects.values_list("id", flat=True)), before_messages)
+        self.assertFalse(Message.objects.get(pk=pending).processed)
+        self.assertEqual(Reservation.objects.get(pk=hold["id"]).status, "active")
+        self.assertEqual(Quote.objects.get(pk=quote["id"]).terms, original_terms)
+        self.assertEqual((Inquiry.objects.get(pk=unknown.id).origin, Inquiry.objects.get(pk=unknown.id).destination), ("", ""))
+        self.assertEqual((Inquiry.objects.get(pk=inquiry.id).origin, Inquiry.objects.get(pk=inquiry.id).destination), ("Singapore", "Rotterdam"))
+        for value in Booking.objects.all():
+            self.assertEqual((value.provenance["terms"]["origin"], value.provenance["terms"]["destination"]), ("Singapore", "Rotterdam"))
+        for value in CommandReceipt.objects.filter(operation="quote.send"):
+            self.assertEqual((value.result["origin"], value.result["destination"]), ("Singapore", "Rotterdam"))
+        containers = {value["id"]: value for value in service.snapshot()["containers"]}
+        self.assertEqual(containers["C1"]["available"], 2)
+        self.assertEqual((containers["C3"]["available"], containers["C4"]["available"]), (30, 30))
+        self.assertEqual(set(after.provider_config["demandProfiles"]), {"R1", "R2", "R3"})
+        self.assertTrue(after.review_required)

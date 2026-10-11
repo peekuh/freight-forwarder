@@ -30,6 +30,25 @@ def iso(value):
     return value.astimezone(timezone.utc).isoformat().replace("+00:00", "Z") if value else None
 
 
+def _endpoint(value):
+    """Exact directional matching without a location registry or inferred lane."""
+    return " ".join((value or "").split()).casefold()
+
+
+def _matching_lane(inquiry, origin, destination):
+    return bool(_endpoint(inquiry.origin) and _endpoint(inquiry.destination)) and (
+        _endpoint(inquiry.origin) == _endpoint(origin)
+        and _endpoint(inquiry.destination) == _endpoint(destination)
+    )
+
+
+def _matching_departures(world, inquiry):
+    return [
+        container for container in ContainerDeparture.objects.filter(run_id=world.run_id).order_by("id")
+        if _matching_lane(inquiry, container.origin, container.destination)
+    ]
+
+
 def _uuid(value, name):
     try:
         return uuid.UUID(str(value))
@@ -232,7 +251,7 @@ def receive_message(run_id, chat_id, text, command_id):
 def update_requirements(run_id, inquiry_id, message_ids, changes, summary, interpretation="requirements"):
     world = _lock_world(run_id)
     inquiry = _get(Inquiry, world, inquiry_id)
-    fields = {"volume": "volume", "route": "route", "pickupZone": "pickup_zone", "cargoReadyAt": "cargo_ready_at", "latestDeliveryAt": "latest_delivery_at", "responseDueAt": "response_due_at", "budgetMinor": "budget_minor", "waitlistOptIn": "waitlist_opt_in", "status": "status"}
+    fields = {"volume": "volume", "origin": "origin", "destination": "destination", "pickupZone": "pickup_zone", "cargoReadyAt": "cargo_ready_at", "latestDeliveryAt": "latest_delivery_at", "responseDueAt": "response_due_at", "budgetMinor": "budget_minor", "waitlistOptIn": "waitlist_opt_in", "status": "status"}
     if not isinstance(changes, dict) or set(changes) - fields.keys():
         raise DomainError("invalid_input", "Unsupported requirement field.", 400)
     if interpretation not in ("requirements", "quote_acceptance") or (interpretation == "quote_acceptance" and changes):
@@ -257,6 +276,13 @@ def update_requirements(run_id, inquiry_id, message_ids, changes, summary, inter
         field = fields[name]
         if name == "volume":
             value = _volume(value)
+        elif name in ("origin", "destination"):
+            if value is None:
+                value = ""
+            elif not isinstance(value, str) or not value.strip() or len(value) > 120:
+                raise DomainError("invalid_input", f"{name} must be nonempty text or null.", 400)
+            else:
+                value = " ".join(value.split())
         elif name.endswith("At"):
             value = _date(value, name)
         elif name == "budgetMinor":
@@ -320,7 +346,7 @@ def proposal_dict(proposal):
 def ensure_estimates(run_id, inquiry_id):
     world = _lock_world(run_id)
     inquiry = _get(Inquiry, world, inquiry_id)
-    containers = list(ContainerDeparture.objects.filter(run_id=world.run_id, route=inquiry.route or "R1").order_by("id"))
+    containers = _matching_departures(world, inquiry)
     first_id = world.provider_config.get("firstInquiryId")
     result = []
     for container in containers:
@@ -372,8 +398,11 @@ def _assessment(world, inquiry, container, estimate, price_minor=None):
     if inquiry.volume is None:
         reasons.append("Customer shipment volume is unknown.")
         complete = False
-    if inquiry.route != container.route:
-        reasons.append("The requested route is unsupported for this departure.")
+    if not _endpoint(inquiry.origin) or not _endpoint(inquiry.destination):
+        reasons.append("Customer origin and destination are required.")
+        complete = False
+    elif not _matching_lane(inquiry, container.origin, container.destination):
+        reasons.append("The requested origin and destination are unsupported for this departure.")
     if inquiry.cargo_ready_at is None:
         reasons.append("Customer cargo-ready time is unknown.")
         complete = False
@@ -460,12 +489,31 @@ def record_proposal(run_id, inquiry_id, container_id, price_minor=None, summary=
     return proposal_dict(proposal)
 
 
+@transaction.atomic
+def prepare_options(run_id, inquiry_id):
+    """Refresh evidence and all matching assessments without selecting an allocation."""
+    _lock_world(run_id)
+    estimates = ensure_estimates(run_id, inquiry_id)
+    proposals = [
+        record_proposal(run_id, inquiry_id, estimate["containerId"])
+        for estimate in estimates
+    ]
+    return {"estimates": estimates, "proposals": proposals}
+
+
 def _current_proposal(world, inquiry, container):
     proposal = Proposal.objects.filter(inquiry=inquiry, container=container).select_related("estimate").first()
     if proposal is None:
         raise DomainError("missing_proposal", "Record a current evidence-backed proposal before offering this departure.")
     estimate = proposal.estimate
-    if proposal.inquiry_revision != inquiry.revision or proposal.container_revision != container.revision or estimate is None or proposal.estimate_revision != estimate.revision or estimate.inquiry_revision != inquiry.revision or estimate.container_revision != container.revision:
+    if (
+        proposal.inquiry_revision != inquiry.revision
+        or proposal.container_revision != container.revision
+        or proposal.estimate_revision != (estimate.revision if estimate else None)
+        or (estimate is not None and (
+            estimate.inquiry_revision != inquiry.revision or estimate.container_revision != container.revision
+        ))
+    ):
         raise DomainError("stale_proposal", "The proposal must be refreshed for the current requirements and evidence.")
     current = _assessment(world, inquiry, container, estimate, proposal.price_minor)
     if not current["feasible"]:
@@ -477,6 +525,7 @@ def quote_dict(quote):
     return {
         "id": quote.id, "inquiryId": quote.inquiry_id, "chatId": quote.inquiry.chat_id,
         "shipper": quote.inquiry.chat.shipper, "containerId": quote.container_id,
+        "origin": quote.terms["origin"], "destination": quote.terms["destination"],
         "volume": float(quote.volume), "priceMinor": quote.price_minor, "issuedAt": iso(quote.issued_at),
         "validUntil": iso(quote.valid_until), "departureAt": quote.terms["departureAt"],
         "arrivalAt": quote.terms["arrivalAt"], "status": quote.status,
@@ -515,7 +564,8 @@ def send_quote(run_id, inquiry_id, container_id, command_id):
     estimate = proposal.estimate
     valid_until = min(estimate.confirm_by_at, world.now + timedelta(minutes=30))
     terms = {
-        "route": inquiry.route, "scope": "Collection, consolidation, and transport from Singapore to Rotterdam destination warehouse.",
+        "route": container.route, "origin": container.origin, "destination": container.destination,
+        "scope": f"Collection, consolidation, and transport from {container.origin} to {container.destination} destination warehouse.",
         "pickupZone": inquiry.pickup_zone, "cargoReadyAt": iso(inquiry.cargo_ready_at),
         "latestDeliveryAt": iso(inquiry.latest_delivery_at), "volume": str(inquiry.volume),
         "cutoffAt": iso(container.cutoff_at), "departureAt": iso(container.departure_at), "arrivalAt": iso(container.arrival_at),
@@ -579,6 +629,10 @@ def reserve_space(run_id, inquiry_id, quote_id, command_id, renewal_message_id=N
         raise DomainError("stale_quote", "Send a new quote matching the current requirements and evidence.")
     if quote.price_minor != proposal.price_minor or quote.volume != inquiry.volume:
         raise DomainError("stale_quote", "The quote no longer matches the proposed terms.")
+    if quote.terms.get("route") != container.route or not _matching_lane(
+        inquiry, quote.terms.get("origin"), quote.terms.get("destination")
+    ) or (quote.terms.get("origin"), quote.terms.get("destination")) != (container.origin, container.destination):
+        raise DomainError("stale_quote", "The quote no longer matches this departure's endpoints.")
     expires_at = min(world.now + timedelta(minutes=5), estimate.confirm_by_at, quote.valid_until, container.cutoff_at)
     if expires_at <= world.now:
         raise DomainError("confirmation_window_closed", "There is no usable customer confirmation window.")
@@ -709,7 +763,7 @@ def _outstanding_assessments(world):
         Inquiry.objects.filter(
             run_id=world.run_id, status__in=["open", "quoted", "waitlisted"],
             volume__isnull=False, cargo_ready_at__isnull=False, latest_delivery_at__isnull=False,
-        ).exclude(route="").exclude(pickup_zone="")
+        ).exclude(origin="").exclude(destination="").exclude(pickup_zone="")
         .exclude(reservations__status="active").exclude(bookings__status="confirmed")
         .order_by("id")
     )
@@ -719,7 +773,7 @@ def _outstanding_assessments(world):
     outstanding = []
     for inquiry in inquiries:
         for container in containers:
-            if inquiry.route != container.route:
+            if not _matching_lane(inquiry, container.origin, container.destination):
                 continue
             pair = (inquiry.id, container.id)
             estimate = estimates.get(pair)
@@ -805,6 +859,9 @@ def publish_policy(run_id, expected_revision, decisions, summary):
                 raise DomainError("allocation_capacity_conflict", f"Enquiry {inquiry.id} has unknown volume; request evidence instead of authorizing uncountable new capacity.")
             allowed_inquiries.add(inquiry.id)
             container_id = entry["containerId"]
+            container = _get(ContainerDeparture, world, container_id)
+            if not _matching_lane(inquiry, container.origin, container.destination):
+                raise DomainError("allocation_capacity_conflict", "New permission must identify a departure matching the customer's origin and destination.")
             totals[container_id] = totals.get(container_id, Decimal(0)) + inquiry.volume
         for container_id, total in sorted(totals.items()):
             container = _get(ContainerDeparture, world, container_id)
@@ -1005,7 +1062,7 @@ def get_agent_context(run_id, inquiry_id=None):
         requirements[inquiry.id] = {
             "inquiryId": inquiry.id, "chatId": inquiry.chat_id, "shipper": inquiry.chat.shipper,
             "revision": inquiry.revision, "volume": float(inquiry.volume) if inquiry.volume is not None else None,
-            "route": inquiry.route or None, "pickupZone": inquiry.pickup_zone,
+            "origin": inquiry.origin or None, "destination": inquiry.destination or None, "pickupZone": inquiry.pickup_zone,
             "cargoReadyAt": iso(inquiry.cargo_ready_at), "latestDeliveryAt": iso(inquiry.latest_delivery_at),
             "responseDueAt": iso(inquiry.response_due_at), "budgetMinor": inquiry.budget_minor,
             "waitlistOptIn": inquiry.waitlist_opt_in, "status": inquiry.status, "summary": inquiry.summary,
@@ -1017,8 +1074,15 @@ def get_agent_context(run_id, inquiry_id=None):
         "runId": str(world.run_id), "now": iso(world.now), "scenarioId": world.scenario_id,
         "allocationRevision": world.allocation_revision, "reviewRequired": world.review_required,
         "commercialPolicy": {"referenceRateMinorPerM3": REFERENCE_RATE, "minimumContributionMinor": MIN_CONTRIBUTION, "holdMinutes": 5},
-        "demandProfile": world.provider_config.get("demandProfile", {}),
+        "demandProfiles": world.provider_config.get("demandProfiles", {}),
     }
+    common["availableRoutes"] = [
+        {"route": route, "origin": origin, "destination": destination}
+        for route, origin, destination in sorted({
+            (value["route"], value["origin"], value["destination"])
+            for value in state["containers"] if value["origin"] and value["destination"]
+        })
+    ]
     proposals = [proposal_dict(value) for value in Proposal.objects.filter(run_id=world.run_id)]
     if inquiry_id is None:
         # Orchestrator gets comparative commercial facts, not customers' private transcripts.
@@ -1041,12 +1105,19 @@ def get_agent_context(run_id, inquiry_id=None):
             "receivedAt": iso(value.received_at), "sequence": value.sequence, "processed": value.processed,
             "interpretation": value.interpretation, "quoteId": value.quote_id, "reservationId": value.reservation_id,
         })
+    candidates = [
+        value for value in state["containers"]
+        if _matching_lane(inquiry, value["origin"], value["destination"])
+    ]
+    candidate_ids = {value["id"] for value in candidates}
+    candidate_routes = {value["route"] for value in candidates}
     return {
         **common, "inquiry": requirements[inquiry.id], "requirements": requirements[inquiry.id],
+        "demandProfiles": {route: profile for route, profile in common["demandProfiles"].items() if route in candidate_routes},
         "chat": chat, "messages": messages, "pendingMessageIds": [value.id for value in pending if value.chat_id == inquiry.chat_id],
-        "candidates": state["containers"], "containers": state["containers"],
-        "estimates": [estimate_dict(value) for value in inquiry.estimates.all()],
-        "proposals": [value for value in proposals if value["inquiryId"] == inquiry.id],
+        "candidates": candidates, "containers": candidates,
+        "estimates": [estimate_dict(value) for value in inquiry.estimates.filter(container_id__in=candidate_ids)],
+        "proposals": [value for value in proposals if value["inquiryId"] == inquiry.id and value["containerId"] in candidate_ids],
         "quotes": [value for value in state["quotes"] if value["inquiryId"] == inquiry.id],
         "reservations": [value for value in state["reservations"] if value["inquiryId"] == inquiry.id],
         "bookings": [value for value in state["bookings"] if value["inquiryId"] == inquiry.id],

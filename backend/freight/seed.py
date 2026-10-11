@@ -19,7 +19,8 @@ def _historical_booking(world, container, number, volume):
     shipper = f"Existing shipper {number}"
     chat = Chat.objects.create(id=f"CHAT-SEED-{suffix}", run_id=world.run_id, shipper=shipper)
     inquiry = Inquiry.objects.create(
-        id=f"I-SEED-{suffix}", run_id=world.run_id, chat=chat, volume=volume, route="R1", pickup_zone="Z1",
+        id=f"I-SEED-{suffix}", run_id=world.run_id, chat=chat, volume=volume,
+        origin=container.origin, destination=container.destination, pickup_zone="Z1",
         cargo_ready_at=START - timedelta(hours=1), latest_delivery_at=datetime(2026, 10, 20, 18, tzinfo=timezone.utc),
         status="booked", summary=f"Historical confirmed shipment of {volume} m³; seeded ledger evidence, not a new agent decision.",
     )
@@ -32,7 +33,8 @@ def _historical_booking(world, container, number, volume):
         observed_at=START - timedelta(minutes=15), source_event_ids=[source.id],
     )
     terms = {
-        "route": "R1", "scope": "Collection, consolidation, and transport from Singapore to Rotterdam destination warehouse.",
+        "route": container.route, "origin": container.origin, "destination": container.destination,
+        "scope": f"Collection, consolidation, and transport from {container.origin} to {container.destination} destination warehouse.",
         "pickupZone": "Z1", "cargoReadyAt": iso(inquiry.cargo_ready_at), "latestDeliveryAt": iso(inquiry.latest_delivery_at),
         "volume": str(volume), "cutoffAt": iso(container.cutoff_at), "departureAt": iso(container.departure_at), "arrivalAt": iso(container.arrival_at),
         "excluded": ["customs", "duties", "insurance", "last-mile delivery"], "subjectToAvailability": True,
@@ -85,23 +87,39 @@ def reset_ledger(world, scenario_id):
     world.provider_config = {
         "firstEnquiryProvisional": scenario_id in ("competition", "collection-delay"),
         "pickupZones": {"Z1": 25000, "Z2": 15000},
-        "demandProfile": {
-            "route": "R1", "eligibleEnquiriesPerHour": 2, "typicalVolume": 4,
-            "typicalContributionRangeMinor": [15000, 35000], "historicalConversionRate": 0.65,
-            "asOf": iso(START - timedelta(days=1)), "source": "seeded historical demand estimate; not scripted future arrivals",
+        "demandProfiles": {
+            route: {
+                "eligibleEnquiriesPerHour": 2, "typicalVolume": 4,
+                "typicalContributionRangeMinor": [15000, 35000], "historicalConversionRate": 0.65,
+                "asOf": iso(START - timedelta(days=1)),
+                "source": "seeded generic historical demand estimate for this lane; not scripted future arrivals",
+            }
+            for route in ("R1", "R2", "R3")
         },
     }
     world.save()
     c1 = ContainerDeparture.objects.create(
         id="C1", run_id=world.run_id, capacity=Decimal("30"), route="R1",
+        origin="Singapore", destination="Rotterdam",
         cutoff_at=START.replace(hour=16), departure_at=datetime(2026, 10, 13, 6, tzinfo=timezone.utc),
         arrival_at=datetime(2026, 10, 18, 12, tzinfo=timezone.utc), committed_transport_minor=150000,
     )
     if scenario_id == "collection-delay":
         ContainerDeparture.objects.create(
             id="C2", run_id=world.run_id, capacity=Decimal("30"), route="R1",
+            origin="Singapore", destination="Rotterdam",
             cutoff_at=datetime(2026, 10, 13, 16, tzinfo=timezone.utc), departure_at=datetime(2026, 10, 14, 6, tzinfo=timezone.utc),
             arrival_at=datetime(2026, 10, 19, 12, tzinfo=timezone.utc), committed_transport_minor=150000,
+        )
+    for container_id, route, origin, destination in (
+        ("C3", "R2", "Mumbai", "Dubai"),
+        ("C4", "R3", "Shanghai", "Hamburg"),
+    ):
+        ContainerDeparture.objects.create(
+            id=container_id, run_id=world.run_id, capacity=Decimal("30"), route=route,
+            origin=origin, destination=destination,
+            cutoff_at=c1.cutoff_at, departure_at=c1.departure_at, arrival_at=c1.arrival_at,
+            committed_transport_minor=150000,
         )
     for number, volume in enumerate({"competition": [24], "recovery": [25, 3], "booked": [25, 4], "collection-delay": [25]}[scenario_id], start=1):
         _historical_booking(world, c1, number, volume)
