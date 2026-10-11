@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "generatedAt": "2026-10-11T13:52:41.000Z",
-  "title": "Design System: Jev Forwarding Desk",
+  "title": "Design System: Forwarding Desk",
   "extensions": {
     "colorMeta": {
       "teal": { "role": "primary", "displayName": "Commitment teal", "canonical": "#235953", "tonalRamp": ["#102f2d", "#123932", "#163d3b", "#17433e", "#194741", "#204a46", "#235953", "#315d55", "#3e5951", "#3f5750", "#40615b", "#7b9b91"] },
@@ -26,8 +26,8 @@
   "components": [
     {
       "name": "Primary action", "kind": "button", "refersTo": "button-primary",
-      "description": "Local preview actions, never an implied server operation.",
-      "html": "<button class=\"ds-primary\">Apply local change</button>",
+      "description": "Server actions with explicit pending and acknowledgement states.",
+      "html": "<button class=\"ds-primary\">Apply estimate update</button>",
       "css": ".ds-primary { font: 600 14px/1.4 Inter, 'Segoe UI', Arial, sans-serif; padding: 8px 13px; border: 1px solid var(--teal, #235953); border-radius: 6px; background: var(--teal, #235953); color: var(--surface, #fffefa); cursor: pointer; } .ds-primary:hover { background: #17433e; } .ds-primary:focus-visible { outline: 3px solid var(--focus, #23736b); outline-offset: 3px; } .ds-primary:active { background: #123932; } .ds-primary:disabled { opacity: .55; cursor: not-allowed; }"
     },
     {
@@ -39,10 +39,10 @@
   ],
   "narrative": {
     "northStar": "The Forwarding Desk",
-    "overview": "A restrained Operate workspace where committed capacity and changing evidence take precedence over decoration. Dark teal navigation and a warm light working surface keep synthetic preview state legible.",
-    "keyCharacteristics": ["Proportional capacity", "Compact native controls", "Explicit sample and local provenance"],
+    "overview": "A restrained Operate workspace where committed capacity and changing evidence take precedence over decoration. Dark teal navigation and a warm light working surface keep the server ledger legible.",
+    "keyCharacteristics": ["Proportional capacity", "Compact native controls", "Explicit seeded and live provenance"],
     "rules": [{ "name": "Commitments stay distinct", "body": "Booked, reserved and available capacity always have text labels as well as semantic colors.", "section": "colors" }],
     "dos": ["Preserve historical promise snapshots", "Keep independent free-text drafts", "Expose UTC manual time"],
-    "donts": ["Fabricate agent replies", "Imply live freight authority", "Add decorative analytics"]
+    "donts": ["Fabricate agent replies", "Treat local state as freight authority", "Add decorative analytics"]
   }
 }

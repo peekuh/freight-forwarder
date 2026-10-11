@@ -1,5 +1,5 @@
 ---
-name: Jev Forwarding Desk
+name: Forwarding Desk
 description: A restrained operational workspace for commitments and evidence.
 colors:
   teal: "#235953"
@@ -63,13 +63,13 @@ components:
     padding: "8px 13px"
 ---
 
-# Design System: Jev Forwarding Desk
+# Design System: Forwarding Desk
 
 ## Overview
 
 **North star: The Forwarding Desk.** Operate mode: a quiet, utilitarian workspace where commitments, pending capacity and changed evidence are easier to scan than decoration. Dark teal anchors navigation; warm light surfaces keep working data readable. This direction is fixed by the UI brief rather than a design tournament.
 
-Key characteristics: compact controls, proportional capacity geometry, explicit sample/local provenance, no invented analytics or agent activity.
+Key characteristics: compact controls, proportional capacity geometry, explicit seeded and live provenance, no invented analytics or agent activity.
 
 ## Colors
 
@@ -83,7 +83,7 @@ One familiar sans-serif stack serves data, headings and controls; Inter is a pre
 
 ## Layout
 
-A 208px desktop rail sits beside a minmax(0, 1fr) workspace. Workspace padding is 28px; at 760px the rail becomes a compact top navigation and content padding becomes 16px. The preview disclosure and manual UTC clock are persistent. Data panels stack on small screens. Conversations maintain their own scrolling message region with a reachable composer. Desktop evidence should sit alongside the enquiry list rather than below decorative metrics.
+A 208px desktop rail sits beside a minmax(0, 1fr) workspace. Workspace padding is 28px; at 760px the rail becomes a compact top navigation and content padding becomes 16px. Connection/worker status and the manual server UTC clock are persistent. Data panels stack on small screens. Conversations maintain their own scrolling message region with a reachable composer. Desktop evidence should sit alongside the enquiry list rather than below decorative metrics.
 
 ## Elevation & Depth
 
@@ -91,16 +91,16 @@ Depth is tonal layering and quiet one-pixel boundaries, not shadows. No gradient
 
 ## Shapes
 
-Shared panel radius is 8px. Controls use 6px corners; the rail brand mark 5px; status labels, inline feedback and compact mobile controls 4px; capacity strips and tight table/source controls 3px; capacity legend swatches 1px. The small preview dot uses 50%. These deliberately tighter data shapes are not rounded card scaffolding. Focus uses a three-pixel teal outline with three-pixel offset globally and a two-pixel outline in page controls; on the dark rail it is warm amber. Pills are only small status indicators, not page scaffolding.
+Shared panel radius is 8px. Controls use 6px corners; the rail brand mark 5px; status labels, inline feedback and compact mobile controls 4px; capacity strips and tight table/source controls 3px; capacity legend swatches 1px. The small connection dot uses 50%. These deliberately tighter data shapes are not rounded card scaffolding. Focus uses a three-pixel teal outline with three-pixel offset globally and a two-pixel outline in page controls; on the dark rail it is warm amber. Pills are only small status indicators, not page scaffolding.
 
 ## Components
 
-Buttons use a consistent size, hover, active and disabled treatment. Inputs have labelled, conventional native behavior. A persistent disclosure explicitly says UI preview, synthetic data and agent not connected. Navigation uses small authored 1.6px-stroke SVGs. Tables and evidence lists carry information directly. Sample offer cards preserve issuance-time departure/arrival terms; changed schedules must not rewrite them. Reset is the one protected action that uses a confirmation dialog.
+Buttons use a consistent size, hover, active, pending and disabled treatment. Inputs have labelled, conventional native behavior. The persistent disclosure shows actual connection and worker status, with explicit loading, disconnected and error states. Navigation uses small authored 1.6px-stroke SVGs. Tables and evidence lists carry information directly. Separate quote and reservation messages preserve issuance-time commercial terms; changed schedules must not rewrite them. Reset is the one protected action that uses a confirmation dialog.
 
 ## Do's and Don'ts
 
 - Do distinguish booked, reserved and available in labels as well as color.
-- Do distinguish sample historical decisions from actual local preview events.
+- Do distinguish seeded historical records from live agent, operator, customer and system records.
 - Do keep requests free-text and multiple shipper drafts independent.
 - Do preserve promised terms while showing changed external evidence.
 - Don't add KPI tiles, maps, fabricated confidence, decorative illustrations or fake agent replies.
