@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
-import { usePreview } from '../PreviewProvider';
+import { useFreight } from '../FreightProvider';
 import { formatMoney, formatTime, scenarioOptions } from '../domain';
 import type { ActionResult, Booking, Container, Estimate, ScenarioId } from '../domain';
 import './Events.css';
@@ -16,8 +16,8 @@ const modes: { id: EventMode; title: string; description: string }[] = [
   { id: 'time', title: 'Advance time', description: 'Move the manual clock forward' },
 ];
 
-function utcInput(iso: string) {
-  return new Date(iso).toISOString().slice(0, 16);
+function utcInput(iso: string | null) {
+  return iso === null ? '' : new Date(iso).toISOString().slice(0, 16);
 }
 
 function parseUtc(value: string): string | null {
@@ -50,11 +50,11 @@ function Facts({ items }: { items: [string, string][] }) {
 }
 
 function CancelBooking({ booking, report }: { booking: Booking; report: Report }) {
-  const { state, actions } = usePreview();
+  const { state, actions, pending } = useFreight();
   const container = state.containers.find((item) => item.id === booking.containerId);
-  const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
+  const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    report(actions.cancelBooking(booking.id), `Booking cancellation · ${booking.shipper}`);
+    report(await actions.cancelBooking(booking.id), `Booking cancellation · ${booking.shipper}`);
   };
   return (
     <form className="events-form" onSubmit={handleSubmit}>
@@ -68,43 +68,50 @@ function CancelBooking({ booking, report }: { booking: Booking; report: Report }
       ]} />
       <div className="events-impact">
         <h3>After cancellation</h3>
-        <p>This booking will be marked cancelled and its {booking.volume} m³ will become available in the local preview.</p>
-        <p>No new offer will be generated. Agent re-evaluation is not connected.</p>
+        <p>This booking will be marked cancelled on the server and its {booking.volume} m³ released atomically.</p>
+        <p>The new capacity evidence triggers agent re-evaluation. A quote does not itself reserve the released space.</p>
       </div>
       <div className="events-submit">
-        <button className="events-danger" type="submit">Cancel confirmed booking</button>
+        <button className="events-danger" type="submit" disabled={pending[`booking:${booking.id}`]}>{pending[`booking:${booking.id}`] ? 'Cancelling…' : 'Cancel confirmed booking'}</button>
       </div>
     </form>
   );
 }
 
 function EstimateForm({ estimate, report }: { estimate: Estimate; report: Report }) {
-  const { state, actions } = usePreview();
+  const { state, actions, pending } = useFreight();
   const [status, setStatus] = useState<Estimate['status']>(estimate.status);
   const [arrival, setArrival] = useState(utcInput(estimate.warehouseArrivalAt));
   const [confirmBy, setConfirmBy] = useState(utcInput(estimate.confirmByAt));
-  const [collection, setCollection] = useState((estimate.collectionMinor / 100).toFixed(2));
-  const [handling, setHandling] = useState((estimate.handlingMinor / 100).toFixed(2));
-  const [other, setOther] = useState((estimate.otherMinor / 100).toFixed(2));
+  const [collection, setCollection] = useState(estimate.collectionMinor === null ? '' : (estimate.collectionMinor / 100).toFixed(2));
+  const [handling, setHandling] = useState(estimate.handlingMinor === null ? '' : (estimate.handlingMinor / 100).toFixed(2));
+  const [other, setOther] = useState(estimate.otherMinor === null ? '' : (estimate.otherMinor / 100).toFixed(2));
   const [error, setError] = useState('');
   const container = state.containers.find((item) => item.id === estimate.containerId);
   const warehouseArrivalAt = parseUtc(arrival);
-  const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
+  const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const confirmByAt = parseUtc(confirmBy);
-    if (!warehouseArrivalAt || !confirmByAt) {
-      setError('Enter a valid warehouse arrival and confirmation deadline. Both times are UTC.');
+    if ((!warehouseArrivalAt && (arrival !== '' || estimate.warehouseArrivalAt !== null)) || (!confirmByAt && (confirmBy !== '' || estimate.confirmByAt !== null))) {
+      setError('Enter valid UTC dates. An unknown time may remain blank; a known time cannot be cleared.');
       return;
     }
     const collectionMinor = parseUsd(collection);
     const handlingMinor = parseUsd(handling);
     const otherMinor = parseUsd(other);
-    if (collectionMinor === null || handlingMinor === null || otherMinor === null) {
-      setError('Enter non-negative USD amounts with no more than two decimal places. Use digits only, without currency symbols or commas.');
+    if ((collectionMinor === null && (collection.trim() !== '' || estimate.collectionMinor !== null)) || (handlingMinor === null && (handling.trim() !== '' || estimate.handlingMinor !== null)) || (otherMinor === null && (other.trim() !== '' || estimate.otherMinor !== null))) {
+      setError('Enter non-negative USD amounts with no more than two decimal places. Unknown costs may remain blank, but known costs cannot be cleared.');
       return;
     }
     setError('');
-    report(actions.updateEstimate(estimate.id, { status, warehouseArrivalAt, confirmByAt, collectionMinor, handlingMinor, otherMinor }), 'Fulfilment estimate updated');
+    report(await actions.updateEstimate(estimate.id, {
+      status,
+      ...(warehouseArrivalAt !== null ? { warehouseArrivalAt } : {}),
+      ...(confirmByAt !== null ? { confirmByAt } : {}),
+      ...(collectionMinor !== null ? { collectionMinor } : {}),
+      ...(handlingMinor !== null ? { handlingMinor } : {}),
+      ...(otherMinor !== null ? { otherMinor } : {}),
+    }), 'Fulfilment estimate updated');
   };
   return (
     <form className="events-form" onSubmit={handleSubmit} noValidate>
@@ -129,36 +136,36 @@ function EstimateForm({ estimate, report }: { estimate: Estimate; report: Report
         <div className="events-field-pair">
           <label className="events-field">
             <span>Warehouse arrival (UTC)</span>
-            <input type="datetime-local" step="60" required value={arrival} onChange={(event) => setArrival(event.target.value)} />
+            <input type="datetime-local" step="60" required={estimate.warehouseArrivalAt !== null} value={arrival} onChange={(event) => setArrival(event.target.value)} />
           </label>
           <label className="events-field">
             <span>Confirm by (UTC)</span>
-            <input type="datetime-local" step="60" required value={confirmBy} onChange={(event) => setConfirmBy(event.target.value)} />
+            <input type="datetime-local" step="60" required={estimate.confirmByAt !== null} value={confirmBy} onChange={(event) => setConfirmBy(event.target.value)} />
           </label>
         </div>
-        <p className="events-help">Enter UTC times, not your device’s local timezone.</p>
+        <p className="events-help">Enter UTC times, not your device’s local timezone. Blank unknown fields stay unknown; they are not treated as midnight or zero cost.</p>
         {warehouseArrivalAt && container && warehouseArrivalAt > container.cutoffAt && (
-          <p className="events-warning">The proposed warehouse arrival is after this container’s cutoff. This records changed evidence only; no container switch or agent decision follows.</p>
+          <p className="events-warning">The proposed warehouse arrival is after this container’s cutoff. The server records the new evidence; the agent must re-evaluate feasibility without silently changing existing commitments.</p>
         )}
         <div className="events-money-fields">
-          <label className="events-field"><span>Collection (USD)</span><input type="text" inputMode="decimal" required value={collection} onChange={(event) => setCollection(event.target.value)} /></label>
-          <label className="events-field"><span>Handling (USD)</span><input type="text" inputMode="decimal" required value={handling} onChange={(event) => setHandling(event.target.value)} /></label>
-          <label className="events-field"><span>Other costs (USD)</span><input type="text" inputMode="decimal" required value={other} onChange={(event) => setOther(event.target.value)} /></label>
+          <label className="events-field"><span>Collection (USD)</span><input type="text" inputMode="decimal" required={estimate.collectionMinor !== null} placeholder={estimate.collectionMinor === null ? 'Unknown' : undefined} value={collection} onChange={(event) => setCollection(event.target.value)} /></label>
+          <label className="events-field"><span>Handling (USD)</span><input type="text" inputMode="decimal" required={estimate.handlingMinor !== null} placeholder={estimate.handlingMinor === null ? 'Unknown' : undefined} value={handling} onChange={(event) => setHandling(event.target.value)} /></label>
+          <label className="events-field"><span>Other costs (USD)</span><input type="text" inputMode="decimal" required={estimate.otherMinor !== null} placeholder={estimate.otherMinor === null ? 'Unknown' : undefined} value={other} onChange={(event) => setOther(event.target.value)} /></label>
         </div>
       </fieldset>
       {error && <p className="events-error" role="alert">{error}</p>}
-      <div className="events-submit"><button className="events-primary" type="submit">Apply estimate update</button></div>
+      <div className="events-submit"><button className="events-primary" type="submit" disabled={pending[`estimate:${estimate.id}`]}>{pending[`estimate:${estimate.id}`] ? 'Updating…' : 'Apply estimate update'}</button></div>
     </form>
   );
 }
 
 function ScheduleForm({ container, report }: { container: Container; report: Report }) {
-  const { actions } = usePreview();
+  const { actions, pending } = useFreight();
   const [cutoff, setCutoff] = useState(utcInput(container.cutoffAt));
   const [departure, setDeparture] = useState(utcInput(container.departureAt));
   const [arrival, setArrival] = useState(utcInput(container.arrivalAt));
   const [error, setError] = useState('');
-  const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
+  const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const cutoffAt = parseUtc(cutoff);
     const departureAt = parseUtc(departure);
@@ -172,7 +179,7 @@ function ScheduleForm({ container, report }: { container: Container; report: Rep
       return;
     }
     setError('');
-    report(actions.updateContainer(container.id, { cutoffAt, departureAt, arrivalAt }), `Schedule updated · ${container.id}`);
+    report(await actions.updateContainer(container.id, { cutoffAt, departureAt, arrivalAt }), `Schedule updated · ${container.id}`);
   };
   return (
     <form className="events-form" onSubmit={handleSubmit} noValidate>
@@ -190,30 +197,30 @@ function ScheduleForm({ container, report }: { container: Container; report: Rep
           <label className="events-field"><span>Departure (UTC)</span><input type="datetime-local" step="60" required value={departure} onChange={(event) => setDeparture(event.target.value)} /></label>
           <label className="events-field"><span>Arrival (UTC)</span><input type="datetime-local" step="60" required value={arrival} onChange={(event) => setArrival(event.target.value)} /></label>
         </div>
-        <p className="events-help">Enter UTC times. Existing sample offer terms remain a record of what was originally offered.</p>
+        <p className="events-help">Enter UTC times. Issued quote terms remain a record of what was originally promised.</p>
       </fieldset>
       {error && <p className="events-error" role="alert">{error}</p>}
-      <div className="events-submit"><button className="events-primary" type="submit">Apply schedule update</button></div>
+      <div className="events-submit"><button className="events-primary" type="submit" disabled={pending[`container:${container.id}`]}>{pending[`container:${container.id}`] ? 'Updating…' : 'Apply schedule update'}</button></div>
     </form>
   );
 }
 
 function AdvanceTime({ report }: { report: Report }) {
-  const { state, actions } = usePreview();
+  const { state, actions, pending } = useFreight();
   const [minutes, setMinutes] = useState('5');
   const [error, setError] = useState('');
-  const activeOffers = state.offers.filter((offer) => offer.status === 'active');
+  const activeReservations = state.reservations.filter(reservation => reservation.status === 'active');
   const numericMinutes = Number(minutes);
   const nextTime = new Date(new Date(state.now).getTime() + numericMinutes * 60_000);
   const valid = /^\d+$/.test(minutes.trim()) && Number.isSafeInteger(numericMinutes) && numericMinutes > 0 && Number.isFinite(nextTime.getTime());
-  const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
+  const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (!valid) {
       setError('Enter a positive whole number of minutes that keeps the clock within a valid date range.');
       return;
     }
     setError('');
-    report(actions.advanceTime(numericMinutes), `Manual clock advanced · ${numericMinutes} minutes`);
+    report(await actions.advanceTime(numericMinutes), `Manual clock advanced · ${numericMinutes} minutes`);
   };
   return (
     <form className="events-form" onSubmit={handleSubmit} noValidate>
@@ -221,32 +228,37 @@ function AdvanceTime({ report }: { report: Report }) {
       <p className="events-clock-reading">{formatTime(state.now)}</p>
       <div className="events-reservations">
         <h3>Outstanding reservations</h3>
-        {activeOffers.length ? <ul>{activeOffers.map((offer) => <li key={offer.id}><strong>{offer.shipper} · {offer.volume} m³</strong><span>Expires {formatTime(offer.expiresAt)}</span></li>)}</ul> : <p>No active reservations in this starting scenario.</p>}
+        {activeReservations.length ? <ul>{activeReservations.map(reservation => <li key={reservation.id}><strong>{reservation.shipper} · {reservation.volume} m³</strong><span>{reservation.id} · expires {formatTime(reservation.expiresAt)}</span></li>)}</ul> : <p>No active reservations in the server ledger.</p>}
       </div>
       <fieldset className="events-fields">
         <legend>Move the clock forward</legend>
         <label className="events-field events-minutes"><span>Advance by (minutes)</span><input type="text" inputMode="numeric" required value={minutes} onChange={(event) => setMinutes(event.target.value)} /></label>
         <p className="events-next-time">New time: <strong>{valid ? formatTime(nextTime.toISOString()) : 'Enter valid minutes'}</strong></p>
-        <p className="events-help">Reservations expire at their deadline. Confirmed bookings remain booked, including after an accepted offer’s old expiry. No agent responses are generated.</p>
+        <p className="events-help">Only this action changes business time. Default holds last five simulation minutes (or less when confirmation evidence requires it). The server processes expiry; confirmed bookings remain booked. Earlier customer receipts are resolved before releasing their hold.</p>
       </fieldset>
       {error && <p className="events-error" role="alert">{error}</p>}
-      <div className="events-submit"><button className="events-primary" type="submit">Advance manual time</button></div>
+      <div className="events-submit"><button className="events-primary" type="submit" disabled={pending.clock}>{pending.clock ? 'Advancing…' : 'Advance manual time'}</button></div>
     </form>
   );
 }
 
 export default function Events() {
-  const { state, actions } = usePreview();
+  const { state, actions, pending } = useFreight();
   const [mode, setMode] = useState<EventMode>('cancel');
   const [bookingId, setBookingId] = useState('');
   const [estimateId, setEstimateId] = useState('');
   const [containerId, setContainerId] = useState('');
   const [scenario, setScenario] = useState<ScenarioId>(state.scenarioId);
   const [feedback, setFeedback] = useState<Feedback | null>(null);
-  const [resetVersion, setResetVersion] = useState(0);
   const resetDialog = useRef<HTMLDialogElement>(null);
   const cancelReset = useRef<HTMLButtonElement>(null);
   useEffect(() => { setScenario(state.scenarioId); }, [state.scenarioId]);
+  useEffect(() => {
+    setFeedback(null);
+    setBookingId('');
+    setEstimateId('');
+    setContainerId('');
+  }, [state.runId]);
   const bookings = state.bookings.filter((booking) => booking.status === 'confirmed');
   const booking = bookings.find((item) => item.id === bookingId) ?? bookings[0];
   const estimate = state.estimates.find((item) => item.id === estimateId) ?? state.estimates[0];
@@ -258,19 +270,20 @@ export default function Events() {
     resetDialog.current?.showModal();
     cancelReset.current?.focus();
   };
-  const confirmReset = () => {
-    actions.resetDemo(scenario);
-    setBookingId('');
-    setEstimateId('');
-    setContainerId('');
-    setResetVersion((value) => value + 1);
-    setFeedback({ ok: true, title: 'Starting scenario restored', message: `${selectedScenario.label}: the synthetic seed and manual clock have been restored. Local chat changes and events were discarded.` });
-    resetDialog.current?.close();
+  const confirmReset = async () => {
+    const result = await actions.resetDemo(scenario);
+    report(result, result.ok ? 'Starting scenario restored' : 'Reset not acknowledged');
+    if (result.ok) {
+      setBookingId('');
+      setEstimateId('');
+      setContainerId('');
+      resetDialog.current?.close();
+    }
   };
   return (
     <div className="events-page">
       <header className="events-header">
-        <div><h1>External events</h1><p>Change capacity commitments and evidence in the local UI preview. These controls do not reach a live agent.</p></div>
+        <div><h1>External events</h1><p>Update the server ledger and evidence. The agent reacts to recorded changes; existing commitments remain protected.</p></div>
         <div className="events-manual-clock"><span>Manual simulation clock</span><strong>{formatTime(state.now)}</strong></div>
       </header>
       <div className="events-workbench">
@@ -278,16 +291,16 @@ export default function Events() {
           {modes.map((item) => <button key={item.id} type="button" aria-pressed={mode === item.id} onClick={() => setMode(item.id)}><span>{item.title}</span><small>{item.description}</small></button>)}
         </nav>
         <section className="events-editor" aria-labelledby="events-editor-title">
-          <header className="events-editor-header"><h2 id="events-editor-title">{selectedMode.title}</h2><span>Local preview only</span></header>
-          <div className="events-editor-body" key={`${state.scenarioId}-${resetVersion}`}>
+          <header className="events-editor-header"><h2 id="events-editor-title">{selectedMode.title}</h2><span>Server action</span></header>
+          <div className="events-editor-body" key={state.runId}>
             {mode === 'cancel' && (booking ? <>
               <label className="events-field events-target"><span>Confirmed booking</span><select value={booking.id} onChange={(event) => setBookingId(event.target.value)}>{bookings.map((item) => <option key={item.id} value={item.id}>{item.shipper} · {item.volume} m³ · {item.containerId}</option>)}</select></label>
               <CancelBooking booking={booking} report={report} />
-            </> : <div className="events-empty"><h3>No confirmed bookings to cancel</h3><p>All bookings in this preview are already cancelled, or this scenario has no confirmed booking. Choose Capacity recovery below and reset to try a cancellation.</p></div>)}
+            </> : <div className="events-empty"><h3>No confirmed bookings to cancel</h3><p>All bookings are cancelled, or this fixture has no confirmed booking. Select Capacity recovery below and reset to try a cancellation.</p></div>)}
             {mode === 'estimate' && (estimate ? <>
               <label className="events-field events-target"><span>Fulfilment estimate</span><select value={estimate.id} onChange={(event) => setEstimateId(event.target.value)}>{state.estimates.map((item) => <option key={item.id} value={item.id}>{state.inquiries.find((inquiry) => inquiry.id === item.inquiryId)?.shipper ?? item.inquiryId} · {item.containerId} · {item.status}</option>)}</select></label>
               <EstimateForm key={JSON.stringify(estimate)} estimate={estimate} report={report} />
-            </> : <div className="events-empty"><h3>No fulfilment estimate available</h3><p>Choose Collection delay below and reset to update warehouse arrival, confirmation status and fulfilment costs.</p></div>)}
+            </> : <div className="events-empty"><h3>No fulfilment estimate available</h3><p>Send an enquiry in Chats. The agent fetches provider evidence; the resulting estimates become available here.</p></div>)}
             {mode === 'schedule' && (container ? <>
               <label className="events-field events-target"><span>Container</span><select value={container.id} onChange={(event) => setContainerId(event.target.value)}>{state.containers.map((item) => <option key={item.id} value={item.id}>{item.id} · {item.route}</option>)}</select></label>
               <ScheduleForm key={JSON.stringify(container)} container={container} report={report} />
@@ -295,19 +308,20 @@ export default function Events() {
             {mode === 'time' && <AdvanceTime report={report} />}
           </div>
           <section className={`events-result${feedback ? feedback.ok ? ' events-result-success' : ' events-result-failure' : ''}`} aria-live="polite" aria-atomic="true" aria-labelledby="events-result-title">
-            <h3 id="events-result-title">Latest local result</h3>
-            {feedback ? <><strong>{feedback.ok ? 'Applied locally' : 'Not applied'} · {feedback.title}</strong><p>{feedback.message}</p><p className="events-help">UI preview only. No event was sent to an agent or server.</p></> : <p>Apply an event to see its result here. No agent is connected; changing facts does not trigger new decisions or replies.</p>}
+            <h3 id="events-result-title">Latest server result</h3>
+            {feedback ? <><strong>{feedback.ok ? 'Server acknowledged' : 'Not acknowledged'} · {feedback.title}</strong><p>{feedback.message}</p><p className="events-help">The dashboard reflects refreshed server state. Agent processing continues asynchronously.</p></> : <p>Apply an event to see the server acknowledgement here. Changes are evaluated asynchronously by the agent worker.</p>}
           </section>
         </section>
       </div>
       <section className="events-reset" aria-labelledby="events-reset-title">
-        <div className="events-reset-description"><h2 id="events-reset-title">Starting scenario</h2><p>Reset restores synthetic data and the scenario’s manual clock. It replaces local chat changes and events.</p></div>
-        <div className="events-reset-controls"><label className="events-field"><span>Scenario to restore</span><select value={scenario} onChange={(event) => setScenario(event.target.value as ScenarioId)}>{scenarioOptions.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}</select></label><button type="button" onClick={showReset}>Reset demo</button><p className="events-help">{selectedScenario.description}</p></div>
+        <div className="events-reset-description"><h2 id="events-reset-title">Starting scenario</h2><p>Reset restores the selected seed ledger and server clock. It replaces this run’s chats, drafts and changes, without scripting future agent decisions.</p></div>
+        <div className="events-reset-controls"><label className="events-field"><span>Scenario to restore</span><select value={scenario} onChange={(event) => setScenario(event.target.value as ScenarioId)}>{scenarioOptions.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}</select></label><button type="button" disabled={pending.reset} onClick={showReset}>Reset demo</button><p className="events-help">{selectedScenario.description}</p></div>
       </section>
       <dialog className="events-reset-dialog" ref={resetDialog} aria-labelledby="events-dialog-title" aria-describedby="events-dialog-description">
         <h2 id="events-dialog-title">Reset to {selectedScenario.label}?</h2>
-        <p id="events-dialog-description">This will replace all local chats, drafts and event changes with the selected synthetic starting scenario, including its manual clock. It does not affect any live system.</p>
-        <div className="events-dialog-actions"><button type="button" ref={cancelReset} onClick={() => resetDialog.current?.close()}>Keep current preview</button><button className="events-danger" type="button" onClick={confirmReset}>Reset demo</button></div>
+        <p id="events-dialog-description">This replaces the shared server run, including all chats, drafts, ledger changes and simulation time, with the selected seeded fixture. Other connected browsers will see the reset too.</p>
+        <div className="events-dialog-actions"><button type="button" ref={cancelReset} disabled={pending.reset} onClick={() => resetDialog.current?.close()}>Keep current run</button><button className="events-danger" type="button" disabled={pending.reset} onClick={() => { void confirmReset(); }}>{pending.reset ? 'Resetting…' : 'Reset demo'}</button></div>
+        {feedback && !feedback.ok && <p className="events-error" role="alert">{feedback.message}</p>}
       </dialog>
     </div>
   );
