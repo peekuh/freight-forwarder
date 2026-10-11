@@ -331,6 +331,8 @@
   margin: 0;
   font-size: 0.875rem;
   font-weight: 650;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .chats-state {
@@ -472,6 +474,7 @@
   color: #4f5f59;
   font-size: 0.6875rem;
   line-height: 1.45;
+  overflow-wrap: anywhere;
 }
 
 .chats-empty-thread,
