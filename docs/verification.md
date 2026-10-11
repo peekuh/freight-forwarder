@@ -1,0 +1,62 @@
+# Exercised verification
+
+This records executed checks, not planned behavior. The delivered system uses Django/Ninja, PostgreSQL, native LangGraph graphs/tool execution/checkpoints, and real OpenAI Responses API calls. Freight/provider data is seeded; model decisions and customer messages are not scripted.
+
+## Build, setup, and deterministic checks
+
+- The pre-implementation wireframe and planning baseline was committed as `12e97cd` before application code was added.
+- `make setup` succeeded: dependency installation, Django migrations, and `seed_demo --if-empty`. The existing world was preserved on a subsequent setup run.
+- `make dev` was exercised as the actual startup path for the API, LangGraph worker, and Vite frontend.
+- Final `make test`: **53 tests passed** on PostgreSQL. This includes capacity/policy constraints, concurrent reservations, command idempotency, pending-input and stale-revision barriers, quote/reservation separation, expiry and receipt ordering, reset isolation, native checkpoint recovery, notification atomicity, privacy boundaries, and distinct generated chat names.
+- Final `make build`: TypeScript and Vite production build passed.
+- `makemigrations --check --dry-run`: no changes detected.
+- `/api/openapi.json` returned the declared API routes. `/api/events/stream` returned `text/event-stream` and an initial `state` notification.
+- `.env`, `backend/.venv`, and `frontend/node_modules` were confirmed ignored by Git. No credential values were printed or committed.
+
+## Real API and model scenarios
+
+Executed as one sequential run:
+
+```sh
+cd backend
+uv run python scripts/live_scenarios.py --allow-reset
+```
+
+Model: `gpt-5.4`, low reasoning effort, native Responses transport. The script submits customer messages and external facts through HTTP; it does not publish allocation policy, choose a winner, inject an agent reply, or call reservation tools directly.
+
+| Scenario | Observed terminal outcome |
+|---|---|
+| 1: B confirms | B obtained the five-minute reservation and booked. A did not acquire the same space. Ledger: 29 m³ booked, 0 reserved, 1 available. |
+| 2: B does not confirm | B's hold expired without automatic renewal. A separately obtained a hold and then booked after accepting it. Ledger: 28 m³ booked, 0 reserved, 2 available. |
+| 3: A requests an earlier answer | A's new response deadline was recorded. B's existing reservation expiry was unchanged, and A did not obtain its capacity before or at A's earlier deadline. |
+| 4: Cancellation reopens capacity | An external 3 m³ cancellation caused a proactive hold for A without another A enquiry message. A accepted and booked. Advancing past the hold's old expiry did not release booked space. |
+| 5: Collection evidence invalidates C1 | Updating C1's warehouse-arrival estimate beyond cutoff led to a C2 reservation and booking within the customer's original delivery deadline. No C1 hold was created against the conflicting evidence. |
+
+Earlier integration attempts exposed real defects and model mistakes. They were not counted as passes or replaced with a deterministic agent fallback. The corrections are explained in `decisions.md`: fresh context loading, atomic selected notifications, aggregate permission validation, native waiting/recovery, typed constraint updates, role-scoped information, pricing arithmetic, and the distinction between temporary reservation and booking acceptance.
+
+## Browser-driven end-to-end check
+
+Using the actual React application at `http://127.0.0.1:5467/`:
+
+1. Selected Capacity recovery and confirmed Reset through the Events UI. Only the historical seed commitments remained.
+2. Created two separate customer chats. Entered drafts in both, switched between them, and verified each draft was preserved.
+3. Submitted a complete 4 m³ request and a separate incomplete 2 m³ request while agent processing continued; there was no global send lock.
+4. The incomplete enquiry received a real clarification asking for cargo-ready and delivery dates. It received no invented booking.
+5. The complete enquiry received a non-reserving quote while only 2 m³ was available.
+6. Cancelled the historical 3 m³ booking through Events. Without resubmitting the customer request, the agent created a separate 4 m³ reservation. The live ledger showed 25 booked, 4 reserved, 1 available.
+7. Accepted the actual reservation through the chat composer. A real booking was confirmed; the ledger showed 29 booked, 0 reserved, 1 available.
+8. Advanced the manual clock by six minutes through Events. The converted hold did not expire back into free capacity, and the incomplete enquiry remained unbooked.
+
+This browser run also exposed and corrected auto-generated chat labels being reused after a prior chat received its first message. Two regression tests now cover that label lifecycle and collision with an explicit name.
+
+## Render and error-state checks
+
+- Desktop: 1440 × 960 viewport.
+- Mobile: 390 × 844 viewport, including selecting the confirmed customer's chat.
+- Actual screenshots were inspected. Neither viewport had horizontal overflow; final browser runtime-error lists were empty.
+- Model errors from earlier development runs were visibly surfaced rather than hidden as successful agent replies.
+- The Impeccable detector was run. It reported typography advisories against the retained design ramp and an Inter-font preference warning; the documented/pinned wireframe typography was intentionally retained rather than restyled. A detector context mismatch was reported because its flagged sizes are explicitly listed in `frontend/DESIGN.md`.
+
+## Boundaries
+
+These results demonstrate the named workflows and tested invariants, not universal correctness for arbitrary customer language. Model access is required, calls are billed to the configured account, and model latency can vary. The provider and freight ledger are simulated. This is a localhost single-operator demo without production authentication, payments, customs processing, or real carrier bookings. Jev is not used.

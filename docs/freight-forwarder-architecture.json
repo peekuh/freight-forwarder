@@ -11,12 +11,12 @@
   "nodes": [
     {"id":"chats","kind":"rect","x":40,"y":135,"width":250,"height":90,"label":"Shipper chats A / B","sublabel":"Requests, replies, acceptance","fill":"#eff6ff","stroke":"#3b82f6","flat":true},
     {"id":"operator","kind":"rect","x":700,"y":135,"width":250,"height":90,"label":"Events + clock controls","sublabel":"Costs, timing, cancellations","fill":"#eff6ff","stroke":"#3b82f6","flat":true},
-    {"id":"agents","kind":"double_rect","x":40,"y":355,"width":250,"height":100,"label":"Enquiry agents A / B","sublabel":"Investigate; quote; try reserving","fill":"#faf5ff","stroke":"#9333ea","flat":true},
-    {"id":"runtime","kind":"rect","x":360,"y":355,"width":260,"height":100,"label":"Backend runtime","sublabel":"Handlers, dispatcher, inboxes","fill":"#ffffff","stroke":"#64748b","flat":true},
-    {"id":"orchestrator","kind":"double_rect","x":700,"y":355,"width":250,"height":100,"label":"Orchestrator / allocator","sublabel":"Choose recipients and allocation","fill":"#faf5ff","stroke":"#9333ea","flat":true},
-    {"id":"tools","kind":"rect","x":40,"y":600,"width":250,"height":110,"label":"Domain tools","sublabel":"Quote / guarded reserve / book","fill":"#fff7ed","stroke":"#f97316","flat":true},
-    {"id":"state","kind":"rect","x":360,"y":600,"width":260,"height":110,"label":"Shared state + outbox","sublabel":"Facts, guard, policy, work, holds","fill":"#f0fdf4","stroke":"#16a34a","flat":true},
-    {"id":"evidence","kind":"rect","x":40,"y":830,"width":250,"height":90,"label":"Evidence tools","sublabel":"Mock provider + Jev boundary","fill":"#fff7ed","stroke":"#f97316","flat":true},
+    {"id":"agents","kind":"double_rect","x":40,"y":355,"width":250,"height":100,"label":"Enquiry agents A / B","sublabel":"LangGraph session per enquiry","fill":"#faf5ff","stroke":"#9333ea","flat":true},
+    {"id":"runtime","kind":"rect","x":360,"y":355,"width":260,"height":100,"label":"Backend runtime","sublabel":"Django handlers + dispatcher","fill":"#ffffff","stroke":"#64748b","flat":true},
+    {"id":"orchestrator","kind":"double_rect","x":700,"y":355,"width":250,"height":100,"label":"Orchestrator / allocator","sublabel":"LangGraph routing + allocation","fill":"#faf5ff","stroke":"#9333ea","flat":true},
+    {"id":"tools","kind":"rect","x":40,"y":600,"width":250,"height":110,"label":"Django domain tools","sublabel":"Quote / guarded reserve / book","fill":"#fff7ed","stroke":"#f97316","flat":true},
+    {"id":"state","kind":"rect","x":360,"y":600,"width":260,"height":110,"label":"PostgreSQL shared state","sublabel":"Facts, inboxes, checkpoints","fill":"#f0fdf4","stroke":"#16a34a","flat":true},
+    {"id":"evidence","kind":"rect","x":40,"y":830,"width":250,"height":90,"label":"Mock provider","sublabel":"Collection timing + costs","fill":"#fff7ed","stroke":"#f97316","flat":true},
     {"id":"dashboard","kind":"rect","x":700,"y":830,"width":250,"height":90,"label":"Live observer dashboard","sublabel":"Progress + capacity + outcomes","fill":"#eff6ff","stroke":"#3b82f6","flat":true}
   ],
   "arrows": [
@@ -28,7 +28,7 @@
     {"id":"record-consume","source":"runtime","target":"state","source_port":"bottom","target_port":"top","flow":"data","label":"record / read events"},
     {"id":"agent-state","source":"tools","target":"state","source_port":"right","target_port":"left","flow":"data","label":"R/W"},
     {"id":"allocation-state","source":"orchestrator","target":"state","source_port":"bottom","target_port":"right","flow":"data","label":"read; write policy + tasks","route_points":[[825,520],[665,520],[665,655]]},
-    {"id":"evidence-call","source":"tools","target":"evidence","source_port":"bottom","target_port":"top","flow":"control","label":"fetch / assess"},
+    {"id":"evidence-call","source":"tools","target":"evidence","source_port":"bottom","target_port":"top","flow":"control","label":"fetch evidence"},
     {"id":"observer-updates","source":"state","target":"dashboard","source_port":"bottom","target_port":"top","flow":"data","label":"live projection via backend","route_points":[[490,780],[825,780]]}
   ],
   "legend_orientation":"horizontal",

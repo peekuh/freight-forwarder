@@ -1,0 +1,100 @@
+# Live implementation contract
+
+Latest decisions: Django + Django Ninja + PostgreSQL; LangGraph with langchain-openai for real tool-using enquiry sessions and one orchestrator. Load project-root `.env`; never commit or log credentials. No Jev. Preserve the existing frontend visual design. Quote and reservation are independent; default hold is five simulation minutes. Nothing except reservation acquires the shared allocation guard. Existing holds remain confirmable during review.
+
+## Ownership
+
+- Parent: backend/config, backend/core, dependency/setup configuration, integration, README, live verification and final commits.
+- FreightDomain agent: backend/freight (models, services, schemas, API, snapshots, seed command, migrations, meaningful regression tests).
+- AgentRuntime agent: backend/orchestration (session/work models, LangGraph tool loops, durable event dispatch, worker management command, migrations, runtime docs). Communicate any service-contract changes directly to FreightDomain before editing their files; do not edit their files.
+- LiveFrontend agent: frontend implementation and frontend docs. Preserve wireframe, remove local synthetic business authority, use the HTTP snapshot/actions below. Do not modify backend.
+- Everyone skips builds/lint/tests/formatters mid-flight. Parent runs integration checks after the slices are ready. No agent commits; parent owns Git.
+
+## Backend layout and conventions
+
+backend/manage.py, config/settings.py, config/api.py, config/urls.py, config/asgi.py; core/models.py has abstract TimestampedModel(created_at,updated_at); core/errors.py exports DomainError(code,message,status=409). Apps freight and orchestration. Prefer ordinary functions, Django transactions/select_for_update, Ninja Schema and ninja.Status with HTTPStatus constants. Do not add authentication to the local operator demo. Restrict dev hosts/origins appropriately; Vite proxies /api to backend port 8000.
+
+All application models inherit TimestampedModel. Models can choose string identifiers or numeric IDs as appropriate. World is singleton pk=1 with run_id UUID, now aware datetime, scenario_id, revision integer (UI), allocation_revision integer, review_required bool, policy JSON, provider_config JSON. Every asynchronous action carries the captured run_id; stale-run writes fail.
+
+Freight owns Event with numeric id, run_id UUID, kind string, inquiry_id nullable string, payload JSON, dispatched_at nullable datetime. Fact mutations + guard/revision update + Event are one transaction under the World lock. Activity is the human-readable timeline, not every low-level agent token. Reads/progress/unchanged results never cause allocation-review loops.
+
+Freight domain models: Chat (independent, empty allowed), Inquiry (one per chat once first message submitted; requirements initially nullable), Message (sender, text, receipt simulation timestamp, increasing sequence, processed bool), ContainerDeparture, FulfilmentEstimate, Proposal, Quote, Reservation, Booking, Activity, Event, World, CommandReceipt (mutation idempotency). Fields follow docs/freight-forwarder-demo-world.md with separate quotes/reservations. Domain agent may choose reasonable exact internal fields; notify runtime agent early of available models/functions. Frontend must not depend on internal model names.
+
+## HTTP contract
+
+All JSON uses camelCase; IDs are strings. ISO UTC timestamps; money is integer cents; volume is number in m3 backed by Decimal. API prefix /api.
+
+- GET /api/state -> WorldSnapshot (below).
+- GET /api/events/stream -> SSE `event: state`, data `{runId,revision}` whenever current world changes, plus heartbeat. Frontend refreshes GET state; initial SSE connection also emits revision. Use async StreamingHttpResponse under ASGI; no holding transactions while streaming. Failures remain visible.
+- POST /api/chats `{runId,commandId,shipper?}` -> ActionResult; entityId is chat ID.
+- POST /api/chats/{id}/messages `{runId,commandId,text}` -> ActionResult; persist message/requirements-pending guard/event immediately, do not wait for LLM.
+- POST /api/bookings/{id}/cancel `{runId,commandId}` -> ActionResult.
+- PATCH /api/estimates/{id} `{runId,commandId,status?,warehouseArrivalAt?,confirmByAt?,collectionMinor?,handlingMinor?,otherMinor?}` -> ActionResult.
+- PATCH /api/containers/{id} `{runId,commandId,cutoffAt?,departureAt?,arrivalAt?}` -> ActionResult.
+- POST /api/clock/advance `{runId,commandId,minutes}` -> ActionResult. Only manual clock advancement changes business time.
+- POST /api/reset `{runId,commandId,scenarioId}` -> ActionResult. Restores seed ledger, no scripted agent replies. Creates new run_id; worker discards old work.
+
+ActionResult: `{ok:boolean,message:string,entityId?:string,runId:string,revision:number}`. Error status 400/404/409/503 with `{ok:false,code:string,message:string}`. All mutations require commandId UUID for idempotency and runId for reset isolation. Frontend follows successful mutation with state refresh; never optimistic-book capacity.
+
+### WorldSnapshot
+
+```
+{
+ runId, revision, allocationRevision, reviewRequired, scenarioId, now,
+ agentStatus: {configured:boolean, workerOnline:boolean, model:string, lastError:string|null},
+ chats: [{id,shipper,inquiryId:null|string,messages:[{id,sender:'shipper'|'forwarder',text,at,quoteId?,reservationId?,bookingId?,source:'customer'|'agent'|'system'|'seed'}]}],
+ inquiries: [{id,chatId,shipper,volume:number|null,status:'open'|'waitlisted'|'quoted'|'reserved'|'booked'|'closed',containerId:null|string,summary,responseDueAt?:string,agentState:'idle'|'working'|'waiting'|'error',waitingReason?:string}],
+ containers: [{id,route,capacity,booked,reserved,available,cutoffAt,departureAt,arrivalAt,status:'open'|'closed'|'departed'}],
+ quotes: [{id,inquiryId,chatId,shipper,containerId,volume,priceMinor,issuedAt,validUntil,departureAt,arrivalAt,status:'sent'|'superseded'|'withdrawn'}],
+ reservations: [{id,quoteId,inquiryId,chatId,shipper,containerId,volume,createdAt,expiresAt,status:'active'|'converted'|'released'|'expired'}],
+ bookings: [{id,inquiryId:null|string,shipper,containerId,volume,priceMinor,status:'confirmed'|'cancelled',quoteId?,reservationId?}],
+ estimates: [{id,inquiryId,containerId,status:'provisional'|'confirmed'|'unavailable',warehouseArrivalAt,confirmByAt,collectionMinor,handlingMinor,otherMinor,revision}],
+ activities: [{id,inquiryId:null|string,containerId?:string,at,kind:'evidence'|'decision'|'action',title,detail,source:'seed'|'system'|'agent'|'operator'}]
+}
+```
+
+Estimate timing and cost fields may be null when evidence is unknown. Partial PATCH requests preserve omitted values; they do not convert unknown evidence to zero or epoch dates.
+
+Selected UI page/chat/inquiry and unsent drafts stay in frontend state. No authoritative world localStorage, no createSeed fallback, no fake agent replies. Initial/failed/disconnected states explicit. Scenario identifiers remain competition, recovery, booked, collection-delay, with updated descriptions.
+
+## Freight service contract used by orchestration
+
+Expose public service functions returning JSON-safe dicts (or documented Django objects where specified). Each mutation is run-scoped and transactional. Names and keyword parameters are the integration contract; extra optional parameters allowed. Runtime owns its prompts/graphs, not domain facts.
+
+- get_world() -> World model; snapshot() -> WorldSnapshot dict (also callable without request).
+- get_agent_context(run_id, inquiry_id=None) -> JSON-safe facts. Global context includes proposals, outstanding assessments, handler states, internal policy rationale, pending inputs, and allocationRevision. An enquiry receives only its own facts plus neutral operational eligibility/revisit timing; comparative commercial rationale stays internal.
+- update_requirements(run_id,inquiry_id,message_ids,changes,summary,interpretation='requirements') -> dict. LangGraph exposes a native Pydantic RequirementsPatch with explicit field meanings: volume, route, pickupZone, cargoReadyAt, latestDeliveryAt, responseDueAt, budgetMinor, waitlistOptIn, and status. Capture new deadlines before business conclusions even when already quoted or blocked. Omitted fields preserve existing data. `quote_acceptance` classifies durable customer intent against the actual quote without creating a booking; it remains usable once a real reservation succeeds.
+- ensure_estimates(run_id,inquiry_id) -> list[dict]. Fetch deterministic seeded provider evidence, once per inquiry/container; unchanged reads emit no event. Provider config supports first incoming enquiry provisional for staging competition/delay; no scripted allocation decisions.
+- record_proposal(run_id,inquiry_id,container_id,price_minor=None,summary='') -> dict with feasibility, costs/contribution, price and evidence revision. Default price = max(reference 125 USD/m3, cost + minimum contribution 100 USD) subject to declared budget; unknown/unavailable evidence yields an explicit incomplete/infeasible result. Provisional cost can support a potential comparison, not reservation. Calculate in code. Material proposal changes trigger review; unchanged saves do not.
+- send_quote(run_id,inquiry_id,container_id,command_id) -> quote dict. Uses current recorded proposal and immutable terms; subject-to-availability message persisted; no allocation guard or capacity mutation. Idempotent.
+- reserve_space(run_id,inquiry_id,quote_id,command_id,renewal_message_id=None) -> reservation dict. Atomically checks fresh own evidence/terms, pending inputs, current allocation policy, capacity, deadlines, margin and uniqueness. Renewing an expired/released hold requires fresh customer interest. Expected business blocks end the enquiry turn using a native LangGraph Command with the exact failed tool result, rather than letting a model poll the same blocked tool. Quote sending stays independent.
+- confirm_booking(run_id,inquiry_id,reservation_id,message_id,command_id) -> booking dict. Validates customer evidence, quote terms and receipt-before-expiry, no allocation guard. Accepting an existing hold remains possible while review is pending. Duplicate safe.
+- release_reservation(run_id,inquiry_id,reservation_id,message_id,command_id) -> dict. Authorized decline only; no preference preemption.
+- send_reply(run_id,inquiry_id,text,command_id) -> dict. Persist real reply and observable activity without reopening allocation review. Do not use this to fake quote/reservation records.
+- publish_policy(run_id,expected_revision,decisions,summary) -> dict. Each decision identifies enquiry, concrete container for new allows, action, internal reason, and optional reconsideration time. Validate current revision, classified inputs, current assessments, and a jointly capacity-feasible set of new allow grants; do not choose winners in code. The LangGraph tool additionally takes model-selected notification recipient IDs and commits policy plus those addressed inbox items in one transaction. This does not acquire capacity. Existing commitments remain protected.
+- record_progress(run_id,inquiry_id,title,detail,kind='decision') -> dict; no review flag.
+
+Domain errors are typed DomainError from core.errors. The runtime tool wrapper turns these into structured tool results, not fabricated success. Domain agent should communicate any necessary signature adjustments to runtime agent before implementation diverges.
+
+## Orchestration contract
+
+Use LangGraph StateGraph with tool execution nodes and ChatOpenAI.bind_tools, or supported current LangGraph equivalent; inspect current docs. Persist graph conversation/checkpoints in PostgreSQL using langgraph-checkpoint-postgres. Scope thread IDs by run UUID + inquiry/orchestrator. No in-memory-only session substitute. No Jev, no OpenAI Agents SDK.
+
+Own models: AgentSession (run_id, kind, inquiry_id nullable, status, waiting_reason, last_error, heartbeat_at) and WorkItem (session, event_id optional, payload, status, unique deduplication key). Provide `runtime_status()` -> configured/workerOnline/model/lastError; domain snapshot may import this lightweight function. Provide management command `run_agents` with a persistent dispatcher and worker loop. Ordinary worker code delivers known chat inputs directly; external events go to intelligent orchestrator, which chooses relevant recipients using `notify_inquiry` tool. At most one active turn per session, different sessions concurrent. Recover work after worker restart; ignore stale-run writes.
+
+Incoming message Event wakes own enquiry and orchestrator. Enquiry uses tools to interpret, fetch estimates, publish proposal, quote independently, and reserve when policy allows. Orchestrator reads global state, evaluates relative contribution/feasibility/deadlines, publishes guarded policy, and notifies relevant handlers. It can ask for evidence without loops. A bounded waiting condition is event-driven, not an LLM polling loop. Errors visible in sessions/activities. Do not hold a DB transaction across model invocation.
+
+Ensure inbound acceptance is resolved before that reservation's expiry reallocation if its receipt was earlier. Domain and runtime owners must agree mechanism, keeping acknowledgement and booking distinct. Starting fixture seeds commitments/evidence only, never prewritten future agent decisions.
+
+## Seed behavior
+
+At 2026-10-12 09:00 UTC, C1 capacity 30, cutoff Oct12 16:00, departs Oct13 06:00, destination arrival Oct18 12:00. C2 only collection-delay: cutoff Oct13 16:00, departs Oct14 06:00, arrives Oct19 12:00. Default pickup zone Z1; standard service Singapore to Rotterdam warehouse. Customer must supply volume and latestDeliveryAt; infer route from supported route when explicit Singapore/Rotterdam or R1, dates may resolve using shown simulation date. Cargo-ready time still needs evidence, not arbitrary invention.
+
+- competition: existing booking 24m3; empty customer chats created by operator. First submitted enquiry's C1 provider status provisional, later ones confirmed. Allows A to be investigated while B arrives; Events can confirm A's estimate. No seeded B hold.
+- recovery: bookings 25+3m3; operator submits A4m3, agent waitlists/quotes but cannot reserve. Cancel 3m3 -> real reevaluation -> A reserves -> customer accepts.
+- booked: seeded bookings25+4 with historical quote/converted hold and clear seed provenance; expiry does not subtract again.
+- collection-delay: C1 booked25, C2 empty, first enquiry C1 estimate provisional and C2 confirmed; operator changes C1 receipt after cutoff while processing. Agent selects only a feasible arrival within customer's deadline.
+
+## Verification and docs
+
+Keep meaningful domain tests for concurrency/capacity, idempotency, stale policy, reset isolation, quotes while blocked, and receipt-time acceptance. Parent exercises live API/model/browser after integration. Report real model calls vs deterministic tests distinctly. Parent owns root README, environment example, final runtime startup, and Git commits. Frontend docs must reflect real connected behavior, not claim unsupported features. All secrets remain ignored.

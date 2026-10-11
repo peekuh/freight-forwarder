@@ -1,0 +1,55 @@
+# Implementation decisions
+
+## Django and PostgreSQL
+
+The user's Django demo guidelines supersede the earlier SQLite suggestion. Django 5.2 LTS owns domain persistence; Django Ninja exposes typed actions and snapshots. PostgreSQL transactions lock the singleton demo World for short state changes. This deliberately coarse lock makes the single-route demo's capacity and allocation revisions straightforward; no lock spans a model call.
+
+## Native LangGraph, not a custom agent framework
+
+The user's explicit framework choice supersedes the initially proposed OpenAI Agents SDK. Enquiry and orchestrator runs use LangGraph's StateGraph, MessagesState, ToolNode, tools_condition, and native PostgreSQL checkpoint persistence. The runtime's Django records carry event/inbox delivery and observable status, not a parallel homemade transcript/checkpoint system.
+
+Every model step receives current authoritative context from a native graph node. Freshness must not depend on the model remembering to call a read tool despite older messages in its thread. The first real-model scenario exposed precisely this failure mode.
+
+The orchestrator's policy tool accepts explicit model-selected notification recipients and records policy plus addressed work atomically. A separate optional notification call was insufficient: the first live run published policies but produced zero handler notifications, leaving both handlers waiting. This change preserves intelligent recipient selection without permitting a successful policy publication to lose its requested wake-ups.
+
+The default is the available reasoning model `gpt-5.4` at low reasoning effort, configurable through `LLM_MODEL` and `LLM_REASONING_EFFORT`. Earlier live runs with GPT-4.1 variants made invalid allocation judgments or invented a quote-acceptance prerequisite for temporary holds. The system still rejects infeasible aggregate permissions in code; a stronger model is not a replacement for arithmetic or transaction guards. A compatible non-reasoning endpoint can use an empty reasoning-effort setting.
+
+Expected reservation blocks return a native LangGraph `Command` that records the failed tool result and ends the turn. The model must not repeatedly retry a guard that can only change after an external event. Native checkpoint resumption uses `invoke(None)` whenever a checkpoint exists; completion is not inferred from a live snapshot's `next` tuple, and the resumed work ID determines whether another delivery is needed.
+
+Terminal enquiry replies are projected to the public conversation by a native graph node when the turn has not already emitted a successful customer message through its tools. This avoids silently discarding a normal final model answer or duplicating a quote/booking confirmation. Orchestrator conclusions remain internal.
+
+## Quote, reservation, booking
+
+Quote publication never acquires capacity. Reservation is a separate, guarded atomic transition lasting five simulated minutes by default. Confirmation honours the existing reservation and customer acceptance rather than re-running commercial preference. An expired reservation cannot be renewed indefinitely without fresh customer interest.
+
+The customer's deadline for receiving a quote is not their acceptance deadline. A matching quote issued on time can still be accepted afterward while its price validity, provider confirmation window, and supporting evidence remain valid.
+
+Temporary reservations do not require another customer approval step; they are the forwarder's five-minute opportunity hold. Only booking requires acceptance. The agent must not stop at an eligible quote and ask for unnecessary approval before reserving when a hold is requested or proactively warranted.
+
+The model-facing proposal tool does not accept an arbitrary selling-price number. A live run passed the provider's cost as the sale price and falsely classified profitable freight as zero-margin. The domain pricing policy computes price and contribution, incorporating only a genuinely stated customer budget.
+
+## Interpretation and deterministic guards
+
+Customer text is interpreted by an enquiry agent. Message receipt is recorded before interpretation and closes the allocation-review guard, so an old reservation proposal cannot race a new request. The orchestrator uses recorded facts to decide which enquiries need new information and writes current policy; the database checks its revision before accepting that policy. No intelligent event-monitoring agent is needed.
+
+An allocation authorizing new reservations must cover current assessments for complete incoming enquiries, rather than granting space while a competitor's first proposal is still being prepared. Known incomplete/provisional assessments are allowed to inform a bounded decision; missing external evidence does not hold the entire world forever.
+
+The proposed set of new `allow` permissions must itself fit the available container volume. Otherwise the policy tool returns an explicit capacity conflict and the model chooses a feasible subset. Merely relying on each reservation's later lock would prevent overbooking but turn an invalid multi-winner policy into a first-arrival race.
+
+Requirement updates use a native Pydantic patch with explicitly described fields. A response deadline must be recorded even when the enquiry is already quoted or blocked; business conclusions do not erase newly stated facts. Enquiry contexts and notices expose operational eligibility, not internal comparative allocation rationale; the full rationale remains available to the orchestrator and observer.
+
+## Events, live UI, and time
+
+Business handlers persist events with their state changes. A deterministic dispatcher delivers them to the orchestrator and explicit per-session inboxes. The frontend receives an SSE revision notification and retrieves the authoritative snapshot. Manual simulation time determines customer deadlines; actual wall time is used only for worker health and model execution. No frontend-only business clock or capacity ledger remains.
+
+## Seeding versus decisions
+
+Starting scenarios seed existing freight commitments and provider evidence. They do not seed future agent responses or select winners. The operator supplies messages and external changes. Live scenarios require the configured model; missing credentials or worker errors remain visible and never trigger fake responses.
+
+## Jev removed
+
+Jev was tied to the original hackathon proposal and is not an implementation dependency. Agent interpretation and commercial reasoning remain model-driven; arithmetic, validation, revisions, and commitments remain deterministic.
+
+## Local deployment boundary
+
+One local Django/ASGI server, one agent worker process, the existing Vite frontend, and PostgreSQL. No Redis, distributed broker, container platform, authentication product, or production deployment is promised. The root .env supplies the model key and optional endpoint/model/database settings. Bind local services to loopback.

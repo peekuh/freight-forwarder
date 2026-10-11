@@ -1,53 +1,60 @@
-# Jev forwarding desk — UI preview
+# Forwarding Desk — Freight Forwarder
 
-Interactive React + TypeScript preview with three pages: Dashboard, Chats and Events. All opening conversations, commercial terms and decisions are **synthetic sample history**. No agent, API or live freight system is connected.
-
-The unified project root is `freight-forwarder/`. This frontend lives in `frontend/`; shared plans and architecture diagrams live in [`../docs/`](../docs/), and the project advisor configuration is `../WATCHDOG.yml`. The frontend's existing Git repository remains in this directory.
+Connected React + TypeScript application with Dashboard, Chats and Events. Django + Django Ninja + PostgreSQL own the freight ledger; a separate LangGraph worker produces real model responses. The existing dark-teal operational design is preserved.
 
 ## Run
 
-Requires Node.js 20.19+ (or 22.12+) and npm.
+Requires Node.js 20.19+ (or 22.12+) and npm. Start the database, Django ASGI server on port 8000, and agent worker as described in the [project README](../README.md). Credentials belong only in the project-root backend `.env`; do not expose them through Vite variables.
 
-Run the following commands from `freight-forwarder/frontend/` (or run `cd frontend` first if you are at the project root).
+From `frontend/`:
 
 ```sh
 npm install
 npm run dev
 ```
 
-Open the local URL printed by Vite (normally `http://127.0.0.1:5173`).
+Open the URL printed by Vite (normally `http://127.0.0.1:5173`). Vite proxies `/api`, including the event stream, to `http://localhost:8000`. The UI explicitly reports an unavailable backend instead of substituting a local fixture.
 
 ```sh
 npm run build
 npm run preview
 ```
 
-`build` runs TypeScript checking and creates a production bundle in `dist/`. No environment variables or external services are needed.
+`build` runs TypeScript checking and creates `dist/`. Vite's bundle-preview server uses the same API proxy. A deployed static bundle needs its hosting reverse proxy to route `/api` to Django, including unbuffered SSE connections.
 
-## What works locally
+## Connected behavior
 
-- Hash navigation with browser back/forward; Dashboard is the initial page.
-- Independent chats, preserved drafts, new conversations and pasted free text.
-- Sending appends a shipper message only. A new enquiry has unknown volume: no text extraction, automatic reply, quote generation or typed-accept booking takes place.
-- Capacity is derived from confirmed bookings and unexpired active offers. Accepted offers are not counted again as reservations.
-- Local booking cancellation, fulfilment estimate edits and container schedule edits produce explicitly local evidence/activity. Container-linked events explain shared capacity changes across related enquiries; estimate and schedule details show readable before/after UTC dates and USD amounts. Schedule edits never rewrite historical offer departure/arrival promises.
-- A manual UTC clock releases active holds exactly at expiry. Default sample holds last five minutes; advancing time never cancels confirmed bookings.
-- Four selectable opening scenarios and confirmation-protected reset. Reset restores the seed clock and records for the selected scenario, removing local messages and changes.
-- Versioned browser localStorage preserves local state and drafts across reloads where storage is available. When blocked by browser policy, state stays in memory. There is no server persistence or shared authority between browsers.
+- Hash navigation supports browser back/forward. Dashboard is the initial page.
+- All three pages use `GET /api/state`; SSE `/api/events/stream` state notifications and heartbeats refresh that snapshot. Heartbeats also reveal expired worker liveness after a crash. Connection failures leave the last fetched ledger visible and labelled stale, with a manual refresh action.
+- The shell shows actual model configuration, worker-online status, and reported runtime errors. Each enquiry shows working, waiting, idle or error state; the evidence journal shows persisted progress, not fabricated thinking.
+- Independent chats accept pasted free text and keep separate unsent drafts. Sending persists the customer message on the server without waiting for the LLM, so other chats and pages remain usable. New drafts typed during a send are not cleared by that send's acknowledgement.
+- Quotes and reservations are separate records and separate message panels. A quote states immutable price/schedule terms and price validity but consumes no capacity. A reservation shows its own ID, linked quote and hold deadline. Acceptance is typed in chat; only a server booking confirmation establishes a booking.
+- Dashboard capacity uses the backend's booked/reserved/available numbers directly. The client neither optimistically allocates space nor clamps away an overbooking discrepancy.
+- Events submits booking cancellation, estimate and schedule changes, manual clock advancement and selected-fixture reset to the server. Each mutation sends a UUID `commandId` and captured `runId`, awaits `ActionResult`, and refreshes the ledger. Pending actions are visibly disabled per target, not globally across chats.
+- Incomplete fulfilment timing or cost evidence is shown as **Unknown**, never as an epoch date or free cost. Estimate edits can leave initially unknown fields blank; the PATCH omits them rather than inventing values.
+- Business time advances only through the manual server-clock action. Default reservations last five simulation minutes, shortened by provider confirmation deadlines when necessary. The server owns expiry and receipt-order acceptance; bookings are not counted again as holds.
+- Reset requires confirmation, creates a new server run, restores the selected seed ledger and discards local drafts. It affects other connected browsers too; old-run worker actions cannot modify the new run.
+- Only explicitly marked seeded messages/activity are historical fixture data. New forwarder messages come from the real worker or recorded system transitions; there are no sample future replies or local decision generators.
 
-## Scenarios
+The only frontend-owned state is navigation, selection, drafts, form inputs and connection/submission feedback. Freight data is never saved to browser localStorage. Server chats survive a page reload; unsent drafts do not.
 
-| Scenario | Opening commitments | Demonstration |
+## Starting fixtures
+
+All begin at **12 October 2026, 09:00 UTC**. Select a fixture and reset in Events.
+
+| Fixture | Opening commitments | Operator workflow |
 | --- | --- | --- |
-| Competing enquiries | C1: 24 m³ booked + 5 m³ reserved + 1 m³ free | Advance five minutes from 09:06 to 09:11 UTC; the hold expires and free capacity becomes 6 m³. No replacement offer is generated. |
-| Capacity recovery | C1: 25 + 3 m³ booked, 2 m³ free | Cancel Cedar Supply's 3 m³ booking; free capacity becomes 5 m³. Aster remains waitlisted until future agent integration. |
-| Booking confirmed | C1: 25 + 4 m³ booked, 1 m³ free | Advance beyond the historical accepted offer expiry; confirmed capacity stays booked. |
-| Collection delay | Two departures, 4 m³ enquiry, two estimates | Move warehouse arrival beyond cutoff; changed evidence is recorded without an automatic switch or decision. |
+| Competing enquiries | C1: 24 m³ booked, 6 m³ available | Submit independent requests; first enquiry collection evidence is provisional. Confirm evidence in Events while another enquiry progresses. No competing hold is preseeded. |
+| Capacity recovery | C1: 25 + 3 m³ booked, 2 m³ available | Submit a 4 m³ request, then cancel the 3 m³ booking. Observe real re-evaluation and, if reserved, accept the named hold in chat. |
+| Booking confirmed | C1: 25 + 4 m³ booked, 1 m³ available | Inspect seeded quote/converted-hold history and advance past its old expiry. Confirmed capacity stays booked. |
+| Collection delay | C1: 25 m³ booked; C2 empty | Submit an enquiry, then move provisional C1 collection arrival beyond cutoff. The agent must assess a feasible departure within the customer's deadline. |
 
-All displayed dates are UTC, money is USD cents internally, and capacity is m³. Sample service includes collection, consolidation and transport to Rotterdam Consolidation Warehouse; customs, duties, insurance and last-mile delivery are excluded.
+Dates are UTC, money is integer USD cents internally, and volume is m³. Service includes collection, consolidation and transport to the destination warehouse; customs, duties, insurance and last-mile delivery are excluded.
 
-## Boundaries
+## Boundaries and verification
 
-This is the requested UI-only implementation, not the freight-forwarding engine. No authentication, payments, LLM, backend, optimization, automatic re-evaluation, network chat or live integrations are implemented. Local controls do not reach a server. Supplied sample replies must not be interpreted as outputs generated by this app.
+This is a local operator demo, not authenticated production freight software. No payments, uploads, guided shipper intake, carrier marketplace or real collection-provider integration are introduced. The seeded provider supplies evidence; the configured model and LangGraph worker make decisions.
 
-`PRODUCT.md` captures scope, `UI-PLAN.md` defines the page/provider contract, and `DESIGN.md` plus `.impeccable/design.json` record the implemented visual system. Pages use the shared `usePreview()` context and types in `src/domain.ts`.
+The frontend integration has not been independently built or exercised during implementation; the parent integration pass owns TypeScript/build checks and live API/model/browser verification. Existing images in `.impeccable/review/` document the earlier visual design, not evidence of connected execution.
+
+`PRODUCT.md` captures product scope; `UI-PLAN.md` describes the current page/provider contract. `DESIGN.md` and `.impeccable/design.json` retain the visual system. `FreightProvider`, `useDesk()` and `useFreight()` centralize API state and asynchronous actions; `src/domain.ts` follows the [HTTP implementation contract](../docs/implementation-contract.md).

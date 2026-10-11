@@ -1,10 +1,10 @@
 # Freight-forwarder demo: component and interaction plan
 
-Proposed architecture, not implemented code. This follows the latest decisions: one persistent tool-using enquiry agent per chat; one intelligent orchestrator/allocator; deterministic event delivery; separate quotes and reservations; the shared allocation guard applies to new reservations, not quote sending or honouring an existing hold.
+Architecture contract. Implementation details and verification are maintained in `implementation-contract.md`, `decisions.md`, and the project README. One persistent tool-using enquiry agent owns each chat; one intelligent orchestrator routes evidence and sets allocation policy; deterministic services enforce commitments. Quotes and reservations remain independent.
 
 ## 1. Shape of the system
 
-One application backend and one SQLite database are enough for this demo. Background agent runs, event delivery, and simulation-clock actions are responsibilities within that application, not a collection of separately deployed services. The frontend uses ordinary requests for actions and a live event stream for updates.
+One Django/Ninja backend, one LangGraph worker process, and PostgreSQL support this demo. Native LangGraph graphs and PostgreSQL checkpoints execute and persist the agent conversations; Django transactions own freight state. The existing frontend uses HTTP actions and a live event stream.
 
 There are two kinds of agent session:
 
@@ -41,7 +41,6 @@ Each session retains its transcript, a short investigation summary, latest propo
 | Fetch fulfilment estimate | Query the mock provider for collection feasibility, confirmation deadline, and costs for this enquiry/container |
 | Calculate price / contribution | Apply arithmetic and business limits in code, not model mental arithmetic |
 | Record proposal | Save candidate departure, proposed price, contribution, evidence versions, and unresolved facts so the orchestrator can compare it |
-| Check evidence with Jev | Assess a specific interpretation or proposal against cited evidence; details in section 6 |
 | Send quote | Publish a price/service quote with explicit no-space-held wording; does not acquire the allocation guard or change capacity |
 | Reserve space | The only operation acquiring new capacity; checks shared policy and current business facts atomically |
 | Confirm booking / release hold | Honour explicit acceptance of an existing hold, or release it for an authorized customer decline/withdrawal; do not displace it for a better customer |
@@ -66,7 +65,6 @@ Combines intelligent relevance routing and commercial allocation. Do not create 
 - Request targeted investigation from a named enquiry handler, such as rechecking collection on C1.
 - Publish an allocation decision and addressed notifications into shared state in one operation, conditional on the allocation revision still being current.
 - Record a scheduled reconsideration or business waiting condition.
-- Optionally request a narrow Jev evidence assessment when support for an interpretation is uncertain.
 
 **Outputs:** shared policy such as “A may quote but must wait to reserve C1; B may attempt reservation,” the evidence/reason for it, its validity conditions, and addressed work items for affected handlers.
 
@@ -172,15 +170,13 @@ No model call runs inside a database transaction. Transactions protect short fac
 
 If A reserved before B's request was recorded, this is a different case: A's hold must be honoured. We do not backdate B's arrival or retract A's commitment to obtain the desired demo outcome.
 
-## 6. Jev's role and remaining integration boundary
+## 6. Framework and evidence boundaries
 
-Jev is an evidence-assessment tool, not the event router, allocator, or capacity lock. A proposed interface takes a narrow claim/action plus exact evidence references and returns supported, contradicted, or insufficient evidence, with supporting references. This is the desired semantic contract, not a claim about an existing Jev API signature.
+Use native LangGraph StateGraph, MessagesState, ToolNode, tools_condition, and PostgreSQL checkpoint persistence with ChatOpenAI. Do not build a custom LLM tool loop or a parallel transcript/checkpoint system. Django session records represent work delivery and observable status only.
 
-Enquiry handlers can use it when interpreting ambiguous shipment instructions or conflicting provider notes. The orchestrator can use it to check that an allocation rationale is supported. Attach results to the evidence revisions they assessed; a passed check does not remain current after those facts change.
+Jev was removed from scope. Enquiry agents interpret customer messages and provider evidence directly; ambiguity must be surfaced instead of inventing facts. Arithmetic, capacity, expiry, field validation, and transactional commitments remain deterministic.
 
-Arithmetic, field comparison, capacity, expiry, and transaction rules stay deterministic. Purely structured fixtures test orchestration but do not by themselves demonstrate Jev's value; at least one later scenario must contain genuinely ambiguous or conflicting evidence rather than manufacturing complexity in the arithmetic.
-
-The actual Jev integration/API, model provider, and agent framework are not selected by this plan. A Python backend, SQLite, asynchronous session workers, and a live frontend stream are a suitable deployment baseline; no multi-service infrastructure is required.
+The provider is explicitly seeded/mock freight evidence; model decisions and tool execution are real. Exact dependency versions are pinned in `backend/uv.lock`, and project-root `.env` supplies model access without committing credentials.
 
 ## 7. Feedback loops, failure behavior, and verification targets
 
