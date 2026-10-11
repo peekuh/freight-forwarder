@@ -38,6 +38,8 @@ The proposed set of new `allow` permissions must itself fit the available contai
 
 Requirement updates use a native Pydantic patch with explicitly described fields. A response deadline must be recorded even when the enquiry is already quoted or blocked; business conclusions do not erase newly stated facts. Enquiry contexts and notices expose operational eligibility, not internal comparative allocation rationale; the full rationale remains available to the orchestrator and observer.
 
+Responses tool schemas explicitly use `strict=False` because requirement updates are sparse patches. When `strict` is omitted, OpenAI may normalize optional fields into required fields; this caused a greeting to populate empty strings, zero budget, false consent, and invented dates. Pydantic still validates actual supplied fields locally. LangGraph's native `ToolNode` default returns invalid argument errors to the model for correction while unexpected execution exceptions still fail visibly; no invalid field is silently coerced or dropped.
+
 ## Events, live UI, and time
 
 Business handlers persist events with their state changes. A deterministic dispatcher delivers them to the orchestrator and explicit per-session inboxes. The frontend receives an SSE revision notification and retrieves the authoritative snapshot. Manual simulation time determines customer deadlines; actual wall time is used only for worker health and model execution. No frontend-only business clock or capacity ledger remains.

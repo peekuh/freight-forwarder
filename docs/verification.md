@@ -57,6 +57,14 @@ This browser run also exposed and corrected auto-generated chat labels being reu
 - Model errors from earlier development runs were visibly surfaced rather than hidden as successful agent replies.
 - The Impeccable detector was run. It reported typography advisories against the retained design ramp and an Inter-font preference warning; the documented/pinned wireframe typography was intentionally retained rather than restyled. A detector context mismatch was reported because its flagged sizes are explicitly listed in `frontend/DESIGN.md`.
 
+## Greeting/tool-schema regression
+
+- The user's actual `hello` message (`2b48528c-91a6-4ed3-9831-66fb4a385b98`) had failed before this fix. The corrected worker resumed the failed native checkpoint without resetting any conversations. The message became processed, the session returned to waiting without error, and it replied asking for shipment details. Volume, readiness, delivery/response deadlines, and budget remained unknown.
+- Real greeting smoke: a separate enquiry received a clarification with no quote or hold. A later 2 m³ shipment message in the same conversation produced a real price-only quote, with no reservation.
+- Neatlogs confirmed related pre-fix validation errors in trace `80125a439e846c9e2e3ffff3f3aa6837`; corrected greeting trace `409ccf0f2fe803e54267443a608889b8` and shipment-follow-up trace `056b3869f7620d2a41a69c9debaa04f9` both report success with zero errored spans. Selective trace context/projection routes were temporarily unavailable; ordinary search and full trace retrieval worked.
+- The full regression suite now passes **56 tests**, including native invalid-argument recovery, empty patches preserving existing facts, and partial amendments changing only supplied fields. No invalid argument is converted to a fabricated requirement or swallowed as a successful update.
+
+
 ## Boundaries
 
 These results demonstrate the named workflows and tested invariants, not universal correctness for arbitrary customer language. Model access is required, calls are billed to the configured account, and model latency can vary. The provider and freight ledger are simulated. This is a localhost single-operator demo without production authentication, payments, customs processing, or real carrier bookings. Jev is not used.

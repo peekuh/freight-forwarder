@@ -34,8 +34,8 @@ class RequirementsPatch(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     volume: Decimal | None = Field(default=None, gt=0, max_digits=12, decimal_places=3, description="Shipment volume in cubic metres explicitly supplied or amended by the customer.")
-    route: str | None = Field(default=None, description="Customer-supported route reference; R1 is the supported Singapore-to-Rotterdam service.")
-    pickupZone: str | None = Field(default=None, description="Customer-supplied pickup zone. Omit when unspecified rather than replacing the existing/default zone.")
+    route: str | None = Field(default=None, min_length=1, description="Customer-supported route reference; R1 is the supported Singapore-to-Rotterdam service.")
+    pickupZone: str | None = Field(default=None, min_length=1, description="Customer-supplied pickup zone. Omit when unspecified rather than replacing the existing/default zone.")
     cargoReadyAt: AwareDatetime | None = Field(default=None, description="UTC time cargo is ready for collection, from actual customer evidence. Never infer arbitrary readiness.")
     latestDeliveryAt: AwareDatetime | None = Field(default=None, description="Latest acceptable ARRIVAL at the destination warehouse. This is a shipment delivery deadline, NOT a deadline to receive a quote or capacity answer.")
     responseDueAt: AwareDatetime | None = Field(default=None, description="Customer's deadline to RECEIVE A QUOTE/OFFER/FIRM CAPACITY ANSWER. Record a newly supplied answer-by constraint even if currently blocked, waitlisted, already quoted, or unable to reserve. Distinct from latestDeliveryAt.")
@@ -144,10 +144,11 @@ def make_tools(session):
 
     @tool
     def update_requirements(message_ids: list[str], changes: RequirementsPatch, summary: str, interpretation: Literal["requirements", "quote_acceptance"] = "requirements") -> dict:
-        """Interpret exact pending customer message IDs, including no-change/clarification input.
+        """Interpret exact customer message IDs using ONLY newly supplied requirement changes.
 
-        Allowed keys: volume, route, pickupZone, cargoReadyAt, latestDeliveryAt, responseDueAt,
-        budgetMinor, waitlistOptIn, status(open/waitlisted/closed). UTC dates use ISO strings.
+        A greeting or question with no new shipment facts MUST use changes={}.
+        Omit unknown fields; never supply empty strings, current-time dates, zero budgets,
+        or false consent as placeholders. Explicit null clears a supported nullable constraint.
         Existing-hold acceptance/decline: confirm/release BEFORE marking it processed.
         Unreserved-quote acceptance: changes={}, interpretation=quote_acceptance classifies
         actual acceptance intent without booking; its durable source survives policy waiting.
@@ -231,7 +232,7 @@ def build_graph(session, checkpointer):
         base_url=getattr(settings, "OPENAI_BASE_URL", None),
         timeout=90,
         max_retries=0,
-    ).bind_tools(tools, parallel_tool_calls=False)
+    ).bind_tools(tools, parallel_tool_calls=False, strict=False)
     prompt = prompts.ORCHESTRATOR if session.kind == AgentSession.Kind.ORCHESTRATOR else prompts.INQUIRY
 
     def load_context(state: FreightState):
@@ -275,7 +276,9 @@ def build_graph(session, checkpointer):
     builder = StateGraph(FreightState)
     builder.add_node("context", load_context)
     builder.add_node("agent", reason)
-    builder.add_node("tools", ToolNode(tools, handle_tool_errors=False))
+    # Native default returns argument-validation failures to the model, but raises
+    # unexpected execution errors. Sparse patches must stay non-strict at the provider.
+    builder.add_node("tools", ToolNode(tools))
     builder.add_node("respond", project_response)
     builder.add_edge(START, "context")
     builder.add_edge("context", "agent")

@@ -58,6 +58,9 @@ answer by a stated time changes responseDueAt; an arrival/delivery-by request ch
 latestDeliveryAt. These deadlines are separate. Preserve every other supplied new field too.
 Omit fields not newly supplied; do not fill null placeholders or clear existing facts unless
 the customer explicitly removed that constraint. RequirementsPatch omission preserves prior values.
+For a greeting such as "hi" or a question asking what details are needed, classify the
+source with changes={}. Do not populate a full record with empty strings, zero budget,
+false consent, or the simulation time as dates. Unknown requirements remain unknown.
 Only use changes={} when the source truly supplies no new requirements or constraints,
 not when its new constraint is currently impossible to satisfy. Record the requirement first,
 then explain its implications without changing protected existing holds.
