@@ -48,6 +48,7 @@ def world_snapshot():
         value = {
             "id": inquiry.id, "chatId": inquiry.chat_id, "shipper": inquiry.chat.shipper,
             "volume": float(inquiry.volume) if inquiry.volume is not None else None,
+            "origin": inquiry.origin or None, "destination": inquiry.destination or None,
             "status": inquiry.status, "containerId": container_id, "summary": inquiry.summary, "agentState": agent_state,
         }
         if inquiry.response_due_at:
@@ -59,7 +60,8 @@ def world_snapshot():
     for container in ContainerDeparture.objects.filter(run_id=run).order_by("id"):
         booked, reserved, available = _capacity(container)
         containers.append({
-            "id": container.id, "route": container.route, "capacity": float(container.capacity),
+            "id": container.id, "route": container.route, "origin": container.origin,
+            "destination": container.destination, "capacity": float(container.capacity),
             "booked": float(booked), "reserved": float(reserved), "available": float(available),
             "cutoffAt": iso(container.cutoff_at), "departureAt": iso(container.departure_at),
             "arrivalAt": iso(container.arrival_at), "status": container.status,

@@ -40,7 +40,8 @@ class Chat(RunRecord):
 class Inquiry(RunRecord):
     chat = models.OneToOneField(Chat, on_delete=models.CASCADE, related_name="inquiry")
     volume = models.DecimalField(max_digits=12, decimal_places=3, null=True)
-    route = models.CharField(max_length=120, blank=True)
+    origin = models.CharField(max_length=120, blank=True)
+    destination = models.CharField(max_length=120, blank=True)
     pickup_zone = models.CharField(max_length=40, default="Z1")
     cargo_ready_at = models.DateTimeField(null=True)
     latest_delivery_at = models.DateTimeField(null=True)
@@ -57,7 +58,9 @@ class Inquiry(RunRecord):
 
 
 class ContainerDeparture(RunRecord):
-    route = models.CharField(max_length=120, default="R1")
+    route = models.CharField(max_length=120)
+    origin = models.CharField(max_length=120)
+    destination = models.CharField(max_length=120)
     capacity = models.DecimalField(max_digits=12, decimal_places=3)
     cutoff_at = models.DateTimeField()
     departure_at = models.DateTimeField()

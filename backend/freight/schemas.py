@@ -86,6 +86,8 @@ class InquiryOut(Schema):
     chatId: str
     shipper: str
     volume: float | None
+    origin: str | None
+    destination: str | None
     status: Literal["open", "waitlisted", "quoted", "reserved", "booked", "closed"]
     containerId: str | None
     summary: str
@@ -97,6 +99,8 @@ class InquiryOut(Schema):
 class ContainerOut(Schema):
     id: str
     route: str
+    origin: str
+    destination: str
     capacity: float
     booked: float
     reserved: float
@@ -113,6 +117,8 @@ class QuoteOut(Schema):
     chatId: str
     shipper: str
     containerId: str
+    origin: str
+    destination: str
     volume: float
     priceMinor: int
     issuedAt: str
