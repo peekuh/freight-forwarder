@@ -2,7 +2,7 @@
 
 ## Django and PostgreSQL
 
-The user's Django demo guidelines supersede the earlier SQLite suggestion. Django 5.2 LTS owns domain persistence; Django Ninja exposes typed actions and snapshots. PostgreSQL transactions lock the singleton demo World for short state changes. This deliberately coarse lock makes the single-route demo's capacity and allocation revisions straightforward; no lock spans a model call.
+The user's Django demo guidelines supersede the earlier SQLite suggestion. Django 5.2 LTS owns domain persistence; Django Ninja exposes typed actions and snapshots. PostgreSQL transactions lock the singleton demo World for short state changes. This deliberately coarse lock protects shared capacity and allocation revisions without restricting route data; no lock spans a model call.
 
 ## Native LangGraph, not a custom agent framework
 
@@ -39,6 +39,12 @@ The proposed set of new `allow` permissions must itself fit the available contai
 Requirement updates use a native Pydantic patch with explicitly described fields. A response deadline must be recorded even when the enquiry is already quoted or blocked; business conclusions do not erase newly stated facts. Enquiry contexts and notices expose operational eligibility, not internal comparative allocation rationale; the full rationale remains available to the orchestrator and observer.
 
 Responses tool schemas explicitly use `strict=False` because requirement updates are sparse patches. When `strict` is omitted, OpenAI may normalize optional fields into required fields; this caused a greeting to populate empty strings, zero budget, false consent, and invented dates. Pydantic still validates actual supplied fields locally. LangGraph's native `ToolNode` default returns invalid argument errors to the model for correction while unexpected execution exceptions still fail visibly; no invalid field is silently coerced or dropped.
+
+“Keep the world small” constrains the number of entities and schema concepts, not lane count or customer language. Existing enquiries/departures carry origin and destination directly; no location registry is introduced. Runtime logic uses those data-driven directional endpoints, never seeded location names. Greetings and unknown endpoints create no inferred shipping lane, and unsupported pairs receive an honest no-matching-departure outcome. Multiple unrelated lanes are seeded through the same schema.
+
+Place-name extraction is separate from service scope: generic port/warehouse wording must not create a fictitious different city. Use canonical endpoint labels from current data only when the customer unambiguously names that place; specifically named facilities or different locations require clarification rather than fuzzy fallback.
+
+The model-facing `prepare_options` tool refreshes all matching feasibility assessments, including rejected options, in ordinary transactional service code. A live collection-delay run otherwise deadlocked because the handler selected C2 but omitted the changed C1 assessment that the allocator required. The agent still decides what to quote or reserve; arithmetic and completeness of fetched option evidence do not depend on selective model bookkeeping.
 
 ## Events, live UI, and time
 

@@ -65,6 +65,17 @@ This browser run also exposed and corrected auto-generated chat labels being reu
 - The full regression suite now passes **56 tests**, including native invalid-argument recovery, empty patches preserving existing facts, and partial amendments changing only supplied fields. No invalid argument is converted to a fabricated requirement or swallowed as a successful update.
 
 
+## Data-driven endpoint cutover
+
+- Replaced the enquiry's fixed route reference with origin/destination fields and added endpoints to existing departures; no new route or location entity. Runtime prompts, tool descriptions, quote scope, and matching no longer contain seeded city-name branches or a first-lane fallback.
+- The live migration preserved the same run UUID, all 7 existing chats, 20 messages, 3 bookings, and 29 m³ of confirmed freight. It enriched known historical terms and added unrelated departures without resetting the user's world.
+- Real current-world checks: a neutral `Hi!` produced no assumed lane; a Mumbai→Dubai request reached a real C3 quote, five-minute hold, and accepted booking; Shanghai→Hamburg produced a C4 price-only quote; Oslo→Lisbon stayed recorded as requested and received a truthful unavailable reply with no quote/hold; unknown endpoints were clarified and a later same-chat endpoint update produced the correct quote.
+- Re-ran all five original scenarios plus the unrelated-lanes quote→hold→booking case against a separate verification database/API. **All six passed** without resetting the operator's current world.
+- In that isolated database, inserted a Sydney→Auckland departure as ordinary data, without changing code, prompts, or schema. The actual agent found it and produced the correct quote, including interpreting generic warehouse-delivery wording as service scope rather than a different place.
+- An earlier alternate-departure run exposed an evidence-bookkeeping stall. `prepare_options` now refreshes every matching assessment, including disqualified departures, before the allocator chooses; the rejected C1 evidence no longer leaves a C2 decision waiting indefinitely.
+- Final `make test`: **67 passed**. Final frontend TypeScript/Vite build passed. Migration consistency check reported no changes. New coverage includes missing/unsupported/directional endpoints, independent lanes, migration preservation, sparse endpoint follow-ups, and complete refresh of rejected alternatives.
+- Browser-checked current desktop/mobile lane labels and quote details: distinct stored endpoints are visible, no horizontal overflow or runtime errors. Historical messages are preserved rather than rewritten.
+
 ## Boundaries
 
 These results demonstrate the named workflows and tested invariants, not universal correctness for arbitrary customer language. Model access is required, calls are billed to the configured account, and model latency can vary. The provider and freight ledger are simulated. This is a localhost single-operator demo without production authentication, payments, customs processing, or real carrier bookings. Jev is not used.

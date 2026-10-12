@@ -8,11 +8,13 @@ A and B below mean the first and second new chats you create, not fixed shipper 
 
 A:
 
-> Please quote and reserve 4 m3 of standard dry cartons from Singapore to Rotterdam, route R1, pickup zone Z1. Cargo is ready 12 October 2026 at 09:00 UTC and must arrive by 20 October 2026 at 18:00 UTC. If there is no space, keep me on the waiting list. I will separately accept the reservation before booking.
+> Please quote and reserve 4 m3 of standard dry cartons from Singapore to Rotterdam, pickup zone Z1. Cargo is ready 12 October 2026 at 09:00 UTC and must arrive by 20 October 2026 at 18:00 UTC. If there is no space, keep me on the waiting list. I will separately accept the reservation before booking.
 
 For B, use the same request with **5 m3** instead of 4 m3.
 
 A price quote alone does not reserve space. Wait for a separate reservation confirmation and its deadline. Reply `Accept <actual reservation ID>` to turn that hold into a booking. No extra quote acceptance is required merely to receive a temporary hold.
+
+Those endpoints are example fixture data, not application defaults. The same enquiry flow works with other stored lanes. For example, replace the endpoints with Mumbai→Dubai or Shanghai→Hamburg to use the unrelated seeded departures. The agent cannot offer an unavailable pair; alternatives require customer agreement, not silent rerouting.
 
 ## Cases 1–3: competing enquiries
 
@@ -59,6 +61,8 @@ Observe the recorded deadline and the reply. B's existing expiry must not shorte
 
 - Switch chats while agents work; unsent drafts remain independent.
 - Missing readiness or delivery information should produce a clarification, not invented facts.
+- Missing origin/destination should produce a neutral clarification, not select a lane. A greeting supplies no shipment requirements.
+- Asking for an unavailable pair preserves that request and returns a truthful no-matching-departure explanation; the finite current inventory can be described without pretending it serves the requested lane.
 - Watch **Booked / Reserved / Available**, not merely whether a quote appeared.
 - Reset is global and discards the current run. It restores starting facts, not a replay of customer or agent messages.
 - External controls change evidence. They never directly select a winner or type a replacement available-capacity total.

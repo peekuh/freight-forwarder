@@ -136,7 +136,7 @@ There are two questions, deliberately separate:
 1. **Is allocation currently being reconsidered?** Code raises the review guard synchronously when relevant input changes, so protection does not depend on orchestrator response speed.
 2. **After review, who should wait and who may try reserving?** The orchestrator records that judgment in shared policy.
 
-For the single-route demo, use a conservative route-wide review guard. Unrelated enquiries may briefly wait to reserve; they can still investigate, talk, and quote. More selective guards are not needed yet.
+Keep one conservative shared allocation-review guard for the small schema. Any enquiry may briefly wait to acquire a new hold while changes are reviewed, but proposals and capacity compare only matching lanes. This is a concurrency choice, not a restriction on how many routes the data may contain. Investigation and price-only quoting continue; more elaborate per-lane locking is unnecessary here.
 
 The orchestrator can only publish its decision against the allocation revision it actually reviewed. If another event arrived, the old decision cannot clear the newer guard. It must read the latest facts and reconsider.
 

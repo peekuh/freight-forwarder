@@ -10,6 +10,8 @@ Use three functional pages: **Chats**, **Dashboard**, and **Events**. Container 
 
 The business contract is defined in `freight-forwarder-demo-world.md`. This UI spec adopts the latest intake decision: shippers paste details directly into chat; the system interprets those messages into internal enquiry data. No intake form, guided questionnaire, or separate submit/review workflow.
 
+Small scope means a small entity/schema set, not a single lane. Show each departure's stored origin→destination pair. A greeting is normal chat; missing endpoints remain unknown until the shipper supplies them, and available departures must not be treated as default customer requirements. An unsupported pair receives an honest no-matching-service explanation; alternatives require explicit customer agreement.
+
 All content and prices in the example below are synthetic. The design may show these as illustrative states; the implemented UI must show real state and actual agent messages rather than replaying prewritten answers.
 
 ## 1. Shared demo behavior
@@ -42,7 +44,7 @@ Required controls: **New chat**, selection of an existing chat, a multiline mess
 
 The operator pastes a normal message such as:
 
-> Please arrange 4 m³ from pickup zone Z1 on route R1. The cargo is ready on 12 October 2026 at 09:00 UTC. It must reach the destination warehouse by 20 October at 18:00 UTC.
+> Please arrange 4 m³ from Singapore to Rotterdam, pickup zone Z1. The cargo is ready on 12 October 2026 at 09:00 UTC. It must reach the destination warehouse by 20 October at 18:00 UTC.
 
 - Preserve pasted multiline text. Sending this message is the submission; no additional form, extraction-review screen, or confirmation wizard follows.
 - Show the submitted message and receipt/pending state. Do not label a message delivered until receipt is acknowledged.
@@ -208,7 +210,7 @@ These are different states of the same interface, not requests for additional pa
 
 ### Initial fixture
 
-- Only C1 is open for route R1.
+- Only C1 is initially open for the requested example lane. Other lanes remain visible as separate departure data, not silent substitutes for the request.
 - C1 has 30 m³ usable volume; confirmed bookings occupy 25 m³ and 3 m³.
 - Simulation time starts at 12 October 2026, 09:00 UTC.
 - Warehouse cutoff: 12 October, 16:00 UTC.
@@ -219,7 +221,7 @@ These are different states of the same interface, not requests for additional pa
 
 ### Customer conversation excerpts
 
-**A:** “Please arrange 4 m³ from pickup zone Z1 on route R1. The cargo is ready today at 09:00 UTC. It must reach the destination warehouse by 20 October at 18:00 UTC.”
+**A:** “Please arrange 4 m³ from Singapore to Rotterdam, pickup zone Z1. The cargo is ready today at 09:00 UTC. It must reach the destination warehouse by 20 October at 18:00 UTC.”
 
 **Forwarder:** “The 13 October departure currently has only 2 m³ available, so I cannot reserve your 4 m³ shipment. Would you like me to contact you if enough space becomes available before collection closes?”
 

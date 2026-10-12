@@ -47,11 +47,49 @@ uv run python manage.py run_agents
 npm run dev -- --port 5467 --strictPort
 ```
 
+### Optional Neatlogs tracing
+
+Set `NEATLOGS_API_KEY` in the ignored project-root `.env`, then restart the agent worker
+(or restart `make dev`). An empty key disables tracing. `NEATLOGS_ENDPOINT` defaults
+to `https://ingest.neatlogs.com`; EU projects use `https://eu.ingest.neatlogs.com`.
+
+The worker attaches the native [Neatlogs LangGraph callback handler](https://docs.neatlogs.com/integrations/langchain)
+at graph invocation, capturing nodes, model calls, tool inputs/results, and errors
+under the `freight-forwarder` workflow. Turns share the existing checkpoint thread ID
+as their Neatlogs session ID; resets produce new session IDs. Tracing exports agent
+inputs and outputs to Neatlogs, including customer messages and internal allocation
+context. It does not change freight state, agent routing, or checkpoint storage.
+Worker shutdown drains active graph invocations before flushing telemetry.
+
+To check ingestion independently of a freight scenario, run from `backend/`:
+
+```sh
+uv run python -m neatlogs doctor --local --json
+uv run python -c 'from dotenv import load_dotenv; import runpy, sys; load_dotenv("../.env"); sys.argv = ["neatlogs", "doctor", "--probe", "--json"]; runpy.run_module("neatlogs", run_name="__main__")'
+```
+
+The authenticated probe checks finalized readback of its own diagnostic trace; it
+does not prove a complete freight-agent workflow.
+
+### Neatlogs MCP for OMP
+
+The project-scoped `.omp/mcp.json` connects to the hosted
+[Neatlogs MCP server](https://docs.neatlogs.com/integrations/mcp). Its authorization
+header reads `NEATLOGS_API_KEY` from the ignored root `.env` using the backend's
+`uv` environment; no credential is embedded in the MCP config. Launch OMP from
+this project root after `make setup`.
+
+In OMP, run `/mcp reload`, then `/mcp list` or `/mcp test neatlogs`. The connection
+provides trace search/context, detections, analytics, and triage tools, including
+tools that can modify Neatlogs data. It is not a read-only connection. For an EU
+project, change the MCP URL to `https://eu.ingest.neatlogs.com/mcp` as well as
+the SDK endpoint.
+
 ## Operate the demo
 
 Use the [operator runbook](docs/demo-runbook.md) for copy-paste requests and exact UI steps for all five scenarios.
 
-Use Chats to create independent shipper conversations and paste requirements. Include volume, route, pickup zone, cargo-ready time, and latest delivery. Requests such as asking for a quote, changing a deadline, and accepting a named reservation go through chat.
+Use Chats to greet, ask questions, or paste shipment requirements. Include origin and destination, volume, pickup zone, readiness, and latest delivery when known. Missing endpoints are clarified; the system does not assume a lane from its seed data. Deadlines and acceptance of an actual reservation also go through chat.
 
 Use Events for confirmed booking cancellation, updated collection evidence/costs, schedule updates, and manual time advancement. Those change facts, not agent decisions. Dashboard shows the enquiries, actual progress, and booked/reserved/available capacity.
 
@@ -63,6 +101,8 @@ Starting scenarios:
 - **Capacity recovery:** 25 + 3 m³ booked; submit a 4 m³ enquiry, then cancel the 3 m³ booking.
 - **Booking confirmed:** historical commitments show that advancing past a converted hold's old expiry does not release booked capacity.
 - **Collection delay:** two departures; update C1's warehouse arrival after cutoff and let the agents consider C2 against the customer's delivery deadline.
+
+Every fixture includes several lane records. C1 is Singapore→Rotterdam example data; C3 is Mumbai→Dubai; C4 is Shanghai→Hamburg. Collection-delay adds alternate C2 on C1's lane. These are seeded service availability, not fixed prompt defaults or an exhaustive geography restriction in the schema. A request outside current departure data receives an honest unavailable result.
 
 Reset restores the selected starting dataset, clears the current run, and invalidates old agent work. It never auto-plays a customer conversation. Model calls use your configured API account; the UI shows configuration and worker errors rather than falling back to scripted behavior.
 

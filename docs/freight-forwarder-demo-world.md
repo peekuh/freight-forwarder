@@ -4,7 +4,7 @@ Status: proposed implementation scope, not implemented behavior. All example cus
 
 ## 1. Scope and objective
 
-One company receives shipper enquiries and runs its own consolidations. One route, two container departures, several synthetic shippers, one currency (USD), and one controllable simulation clock are sufficient for the five agreed scenarios.
+One company receives shipper enquiries and runs its own consolidations. Keep the entity set small, not the range or amount of data: several lanes, departures, and shippers use the same records. One currency (USD) and one controllable simulation clock are enough for the scenarios.
 
 The commercial objective is to improve the contribution earned from each departure: shipment revenue minus incremental shipment costs. Existing promises and operational feasibility are constraints, not factors the agent may trade away. Filling every cubic metre is not itself the objective.
 
@@ -38,7 +38,7 @@ A seeded identity owns its enquiries and conversations. No CRM or customer scori
 
 Fields:
 
-- `id`, `shipper_id`, `route_id`, `pickup_zone`
+- `id`, `shipper_id`, `origin`, `destination`, `pickup_zone`
 - `volume_m3`, `cargo_ready_at`, `latest_delivery_at`
 - `response_due_at` — optional deadline for receiving a usable offer, distinct from the delivery deadline
 - `stated_budget_minor` — optional; only present if the customer actually supplied it
@@ -52,7 +52,7 @@ The enquiry stays `open` while being evaluated. `waitlisted` means the customer 
 
 Fields:
 
-- `id`, `route_id`
+- `id`, `route_code`, `origin`, `destination`
 - `usable_capacity_m3`
 - `warehouse_cutoff_at`, `departs_at`, `estimated_delivery_at`
 - `committed_transport_cost_minor`
@@ -61,6 +61,8 @@ Fields:
 One record represents the forwarder's consolidation on a particular departure, not ownership of a physical container asset.
 
 Remaining capacity is derived from bookings and live reservations. It is not an independently editable field. The committed transport cost supports departure-level profit reporting; it is not charged again as an incremental cost when assessing a new shipment.
+
+Origins and destinations are ordinary data, not a location registry or another entity. They identify a directional lane. Customer endpoints remain unknown until supplied; missing information must not select the only/first departure. Matching uses case/whitespace-normalized endpoint equality. Multiple departures can serve the same pair, and unsupported pairs remain the customer's actual request rather than being silently rerouted.
 
 ### FulfilmentEstimate
 
@@ -172,7 +174,7 @@ One text conversation per enquiry, with a status such as Open, Waitlisted, Quote
 
 ### Starting an enquiry
 
-The shipper creates a conversation and pastes shipment details into a normal message composer. Sending the message starts evaluation; there is no form, guided intake, or additional “submit enquiry” step. The system derives route, pickup zone, volume, cargo-ready time, latest delivery, and any stated response deadline or budget from the conversation. File and document uploads remain out of scope.
+The shipper can greet, ask questions, or paste shipment details into chat. The system derives customer-supplied origin and destination, pickup zone, volume, readiness, delivery deadline, and any response deadline/budget. Greetings supply no requirements. File/document uploads remain out of scope. Available lanes can be described from current data when asked; they are not defaults for an unknown request.
 
 The system acknowledges understood requirements. Missing or ambiguous decisive facts require clarification, not invented values. Follow-up messages can join the waitlist, amend requirements, accept quoted terms or a named reservation, decline, or withdraw. An empty chat is not an active enquiry.
 
@@ -202,7 +204,7 @@ All timestamps below are 12 October 2026 UTC unless another date is stated.
 | Fresh fulfilment estimate after cancellation | Warehouse arrival 14:00; customer must confirm by 11:30; confirmed incremental costs $350 |
 | Quote and separate reservation for A | $500 total service price; $150 contribution; five-minute hold starts only when reservation succeeds |
 
-Only C1 is open for this route in the case 4 fixture; there is no alternative departure to offer initially. Other scenario fixtures may enable C2. Every seeded booking must have coherent supporting records; do not seed unexplained capacity consumption.
+Only C1 is open for the requested case 4 lane initially; unrelated lanes remain available elsewhere in the world and must not be used as silent alternatives. Other fixtures enable C2 on the same lane. Every seeded booking has coherent supporting records.
 
 ## 9. Case 4 transcript and runbook
 

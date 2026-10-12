@@ -30,6 +30,7 @@ npm run preview
 - Independent chats accept pasted free text and keep separate unsent drafts. Sending persists the customer message on the server without waiting for the LLM, so other chats and pages remain usable. New drafts typed during a send are not cleared by that send's acknowledgement.
 - Quotes and reservations are separate records and separate message panels. A quote states immutable price/schedule terms and price validity but consumes no capacity. A reservation shows its own ID, linked quote and hold deadline. Acceptance is typed in chat; only a server booking confirmation establishes a booking.
 - Dashboard capacity uses the backend's booked/reserved/available numbers directly. The client neither optimistically allocates space nor clamps away an overbooking discrepancy.
+- Lanes display snapshot origin → destination endpoints alongside container route codes; unknown endpoints remain explicitly unknown. Quote panels use their own immutable endpoints, not an amended enquiry or the current container schedule. Shipment endpoints are supplied in chat without a new intake form.
 - Events submits booking cancellation, estimate and schedule changes, manual clock advancement and selected-fixture reset to the server. Each mutation sends a UUID `commandId` and captured `runId`, awaits `ActionResult`, and refreshes the ledger. Pending actions are visibly disabled per target, not globally across chats.
 - Incomplete fulfilment timing or cost evidence is shown as **Unknown**, never as an epoch date or free cost. Estimate edits can leave initially unknown fields blank; the PATCH omits them rather than inventing values.
 - Business time advances only through the manual server-clock action. Default reservations last five simulation minutes, shortened by provider confirmation deadlines when necessary. The server owns expiry and receipt-order acceptance; bookings are not counted again as holds.
@@ -41,6 +42,7 @@ The only frontend-owned state is navigation, selection, drafts, form inputs and 
 ## Starting fixtures
 
 All begin at **12 October 2026, 09:00 UTC**. Select a fixture and reset in Events.
+Each fixture also includes independent Mumbai → Dubai and Shanghai → Hamburg departures; the opening commitments below apply to C1 only. Requests must supply their own origin and destination; available services are not assumed to be the customer's lane.
 
 | Fixture | Opening commitments | Operator workflow |
 | --- | --- | --- |
