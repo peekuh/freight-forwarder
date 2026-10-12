@@ -39,11 +39,13 @@ class DurableRuntimeTests(TransactionTestCase):
         self.assertIsNotNone(event.dispatched_at)
 
     def test_external_evidence_does_not_deterministically_choose_recipients(self):
-        event = self.event("fulfilment.updated", self.inquiry.id)
-        dispatch_events()
-        item = WorkItem.objects.get(event_id=event.id)
-        self.assertEqual(item.session.kind, "orchestrator")
-        self.assertFalse(AgentSession.objects.filter(kind="inquiry").exists())
+        for kind in ("fulfilment.updated", "world.routes_updated"):
+            with self.subTest(kind=kind):
+                event = self.event(kind, self.inquiry.id)
+                dispatch_events()
+                item = WorkItem.objects.get(event_id=event.id)
+                self.assertEqual(item.session.kind, "orchestrator")
+                self.assertFalse(AgentSession.objects.filter(kind="inquiry").exists())
 
     def test_progress_reply_quote_and_policy_do_not_trigger_agent_loops(self):
         for kind in ["progress.recorded", "message.sent", "quote.sent", "policy.published", "chat.created"]:

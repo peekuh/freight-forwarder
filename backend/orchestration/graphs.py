@@ -34,7 +34,8 @@ class RequirementsPatch(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     volume: Decimal | None = Field(default=None, gt=0, max_digits=12, decimal_places=3, description="Shipment volume in cubic metres explicitly supplied or amended by the customer.")
-    route: str | None = Field(default=None, min_length=1, description="Customer-supported route reference; R1 is the supported Singapore-to-Rotterdam service.")
+    origin: str | None = Field(default=None, min_length=1, description="Customer-supplied origin place name. Use the current endpoint's canonical label when the customer unambiguously names that same place; shipping-service qualifiers are not part of a place name. Never substitute a different place merely because it is available.")
+    destination: str | None = Field(default=None, min_length=1, description="Customer-supplied destination place name. Use the current endpoint's canonical label when unambiguous; generic warehouse/port delivery describes service, not a different destination. Preserve truly unsupported places and clarify specific facility constraints.")
     pickupZone: str | None = Field(default=None, min_length=1, description="Customer-supplied pickup zone. Omit when unspecified rather than replacing the existing/default zone.")
     cargoReadyAt: AwareDatetime | None = Field(default=None, description="UTC time cargo is ready for collection, from actual customer evidence. Never infer arbitrary readiness.")
     latestDeliveryAt: AwareDatetime | None = Field(default=None, description="Latest acceptable ARRIVAL at the destination warehouse. This is a shipment delivery deadline, NOT a deadline to receive a quote or capacity answer.")
@@ -156,19 +157,14 @@ def make_tools(session):
         return domain_call(services.update_requirements, run_id=run_id, inquiry_id=inquiry_id, message_ids=message_ids, changes=changes.model_dump(mode="json", exclude_unset=True), summary=summary, interpretation=interpretation)
 
     @tool
-    def ensure_estimates() -> dict:
-        """Fetch current seeded provider evidence once per candidate; never invent evidence."""
-        return domain_call(services.ensure_estimates, run_id=run_id, inquiry_id=inquiry_id)
+    def prepare_options() -> dict:
+        """Fetch current provider evidence and assess ALL endpoint-matching departures.
 
-    @tool
-    def record_proposal(container_id: str, summary: str) -> dict:
-        """Compute/save feasibility, selling price, costs and contribution in domain code.
-
-        Selling price is NOT the provider cost. The pricing service applies its reference
-        rate, minimum contribution and the customer's recorded budget. Record only an
-        actually stated budget in requirements; never invent one or perform this arithmetic.
+        Returns supported prices, costs, contribution and feasibility reasons, including
+        unsuitable options. It selects no winner and holds no capacity. Use after new
+        requirements or evidence changes; unknown endpoints return no inferred options.
         """
-        return domain_call(services.record_proposal, run_id=run_id, inquiry_id=inquiry_id, container_id=container_id, summary=summary)
+        return domain_call(services.prepare_options, run_id=run_id, inquiry_id=inquiry_id)
 
     @tool
     def send_quote(container_id: str, runtime: ToolRuntime) -> dict | Command:
@@ -215,7 +211,7 @@ def make_tools(session):
         result = domain_call(services.send_reply, run_id=run_id, inquiry_id=inquiry_id, text=text, command_id=command_id(session, runtime, "reply"))
         return customer_tool_result(result, runtime, "send_reply")
 
-    return [update_requirements, ensure_estimates, record_proposal, send_quote,
+    return [update_requirements, prepare_options, send_quote,
             reserve_space, confirm_booking, release_reservation, send_reply, record_progress, wait_for_event]
 
 

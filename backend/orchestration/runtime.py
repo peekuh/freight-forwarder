@@ -14,7 +14,7 @@ ALLOCATION_EVENTS = frozenset({
     "message.received", "inquiry.updated", "proposal.updated", "fulfilment.updated",
     "container.schedule_updated", "reservation.created", "reservation.released",
     "reservation.expired", "booking.confirmed", "booking.cancelled", "clock.advanced",
-    "world.reset",
+    "world.reset", "world.routes_updated",
 })
 
 

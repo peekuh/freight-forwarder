@@ -40,7 +40,7 @@ class RequirementToolTests(DomainHelpers, TransactionTestCase):
         inquiry, message_id = self.customer(interpret=False)
         graph = self.graph(inquiry)
         failed = self.call(graph, message_id, {
-            "volume": "", "route": "", "pickupZone": "",
+            "volume": "", "origin": "", "destination": "", "pickupZone": "",
             "cargoReadyAt": "2026-10-12T09:06:00Z",
             "latestDeliveryAt": "2026-10-12T09:06:00Z",
             "responseDueAt": "2026-10-12T09:06:00Z",
@@ -64,7 +64,7 @@ class RequirementToolTests(DomainHelpers, TransactionTestCase):
 
     def test_greeting_patch_preserves_an_existing_shipments_requirements(self):
         inquiry, _ = self.customer()
-        before = Inquiry.objects.values("volume", "route", "pickup_zone", "cargo_ready_at", "latest_delivery_at", "response_due_at", "budget_minor", "waitlist_opt_in", "revision").get(pk=inquiry.id)
+        before = Inquiry.objects.values("volume", "origin", "destination", "pickup_zone", "cargo_ready_at", "latest_delivery_at", "response_due_at", "budget_minor", "waitlist_opt_in", "revision").get(pk=inquiry.id)
         message_id = services.receive_message(self.run, inquiry.chat_id, "Hi, thanks!", command_id())["entityId"]
         result = self.call(self.graph(inquiry), message_id, {}, "greeting")
         self.assertTrue(json.loads(result.content)["ok"])
@@ -82,3 +82,30 @@ class RequirementToolTests(DomainHelpers, TransactionTestCase):
         self.assertEqual(inquiry.volume, 5)
         self.assertEqual(inquiry.latest_delivery_at, original)
         self.assertIsNone(inquiry.budget_minor)
+
+    def test_sparse_endpoint_followups_preserve_unknown_and_existing_fields(self):
+        inquiry, message_id = self.customer(interpret=False)
+        graph = self.graph(inquiry)
+        greeting = self.call(graph, message_id, {}, "initial-greeting")
+        self.assertTrue(json.loads(greeting.content)["ok"])
+        inquiry.refresh_from_db()
+        self.assertFalse(inquiry.origin)
+        self.assertFalse(inquiry.destination)
+
+        origin_message = services.receive_message(self.run, inquiry.chat_id, "The origin is Mumbai.", command_id())["entityId"]
+        origin_result = self.call(graph, origin_message, {"origin": "Mumbai"}, "origin-followup")
+        self.assertTrue(json.loads(origin_result.content)["ok"])
+        inquiry.refresh_from_db()
+        self.assertEqual(inquiry.origin, "Mumbai")
+        self.assertFalse(inquiry.destination)
+        self.assertIsNone(inquiry.volume)
+
+        destination_message = services.receive_message(self.run, inquiry.chat_id, "The destination is Dubai.", command_id())["entityId"]
+        destination_result = self.call(graph, destination_message, {"destination": "Dubai"}, "destination-followup")
+        self.assertTrue(json.loads(destination_result.content)["ok"])
+        inquiry.refresh_from_db()
+        self.assertEqual(inquiry.origin, "Mumbai")
+        self.assertEqual(inquiry.destination, "Dubai")
+        self.assertIsNone(inquiry.volume)
+        self.assertIsNone(inquiry.latest_delivery_at)
+        self.assertFalse(Reservation.objects.filter(inquiry=inquiry).exists())
