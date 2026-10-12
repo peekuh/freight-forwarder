@@ -160,8 +160,18 @@ export default function Chats() {
                 </ol>
               )}
             </div>
-            {inquiry?.waitingReason && <p className="chats-save-notice" role="status">{inquiry.waitingReason}</p>}
             <form className="chats-composer" onSubmit={(event) => { event.preventDefault(); void send(); }}>
+              {inquiry?.agentState === 'waiting' && inquiry.waitingReason && (
+                <details key={selected.id} className="chats-waiting">
+                  <summary>
+                    <span className="chats-waiting-label"><span className="chats-waiting-dot" aria-hidden="true" />Waiting for an update</span>
+                    <span className="chats-waiting-toggle">Details
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6" /></svg>
+                    </span>
+                  </summary>
+                  <p>{inquiry.waitingReason}</p>
+                </details>
+              )}
               <div className="chats-composer-heading">
                 <label htmlFor="chats-message-input">Message as {selected.shipper}</label>
                 <span>Free text · no intake form</span>
