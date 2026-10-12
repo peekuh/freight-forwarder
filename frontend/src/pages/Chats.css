@@ -273,6 +273,35 @@
   min-width: 0;
 }
 
+.chats-agent-activity {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: fit-content;
+  max-width: 100%;
+  margin-top: 22px;
+  padding: 11px 14px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: #eef2eb;
+  color: var(--teal);
+  font-size: 0.8125rem;
+  font-weight: 500;
+}
+
+.chats-activity-dots {
+  display: flex;
+  flex-shrink: 0;
+  gap: 4px;
+}
+
+.chats-activity-dots span {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
 .chats-message--shipper {
   align-self: flex-end;
   max-width: 650px;

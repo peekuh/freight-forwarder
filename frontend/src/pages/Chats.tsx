@@ -47,7 +47,7 @@ function ReservationMessage({ reservation, state }: { reservation: Reservation; 
 }
 
 export default function Chats() {
-  const { state, actions, pending } = useFreight();
+  const { state, actions, pending, connection, error } = useFreight();
   const selected = state.chats.find((chat) => chat.id === state.selectedChatId) ?? null;
   const transcriptRef = useRef<HTMLDivElement>(null);
   const composerRef = useRef<HTMLTextAreaElement>(null);
@@ -56,12 +56,17 @@ export default function Chats() {
   const messageCount = selected?.messages.length ?? 0;
   const inquiry = state.inquiries.find(item => item.id === selected?.inquiryId);
   const sending = !!pending[`message:${selected?.id}`];
+  const agentWorking = inquiry?.agentState === 'working'
+    && state.agentStatus.configured && state.agentStatus.workerOnline
+    && connection === 'connected' && !error;
+  const activityLabel = sending ? 'Sending your message…' : agentWorking ? 'Forwarder is working on your enquiry' : null;
+  const activityVisible = !!activityLabel;
   useEffect(() => { setSavedNotice(null); }, [state.runId]);
 
   useEffect(() => {
     const transcript = transcriptRef.current;
     if (transcript) transcript.scrollTop = transcript.scrollHeight;
-  }, [selected?.id, messageCount]);
+  }, [selected?.id, messageCount, activityVisible]);
 
   const send = async () => {
     if (!selected || !selected.draft.trim() || sending) return;
@@ -158,6 +163,12 @@ export default function Chats() {
                     );
                   })}
                 </ol>
+              )}
+              {activityLabel && (
+                <div className="chats-agent-activity" role="status" aria-live="polite" aria-atomic="true">
+                  <span className="chats-activity-dots" aria-hidden="true"><span /><span /><span /></span>
+                  <span>{activityLabel}</span>
+                </div>
               )}
             </div>
             <form className="chats-composer" onSubmit={(event) => { event.preventDefault(); void send(); }}>
