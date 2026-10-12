@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="510" viewBox="0 0 1000 510" role="img" aria-label="Customer messages are recorded before waking their enquiry agent. The shared state delivers events to a dispatcher and orchestrator. The orchestrator writes policy and selected notices; the dispatcher wakes handlers. Enquiry tools check and record actions against shared state.">
+<style>text{font-family:Arial,sans-serif;fill:#182522}.box{fill:#f5f7f3;stroke:#81948c;stroke-width:1.5}.agent{fill:#e6f0eb;stroke:#3d7465;stroke-width:2}.data{fill:#edf1f7;stroke:#587596;stroke-width:1.7}.edge{stroke:#45655a;stroke-width:2;fill:none}</style>
+<defs><marker id="architecture-arrow" markerWidth="10" markerHeight="8" refX="9" refY="4" orient="auto"><path d="M0,0 L10,4 L0,8Z" fill="#45655a"/></marker></defs>
+<g class="edge" marker-end="url(#architecture-arrow)">
+<path d="M200 72 H400"/>
+<path d="M110 104 V150 H455 V220"/>
+<path d="M620 72 H800"/>
+<path d="M890 120 V185 H570 V220"/>
+<path d="M520 220 V104"/>
+<path d="M800 255 H620"/>
+<path d="M400 270 H240"/>
+<path d="M130 310 V390"/>
+<path d="M240 425 H330 V305 H400"/>
+<path d="M240 238 H285 V125 H430 V104"/>
+</g>
+<rect class="box" x="20" y="40" width="180" height="64" rx="10"/>
+<text x="110" y="68" text-anchor="middle" font-size="18">Customer chat</text><text x="110" y="91" text-anchor="middle" font-size="14">request / acceptance</text>
+<rect class="agent" x="400" y="40" width="220" height="64" rx="10"/>
+<text x="510" y="68" text-anchor="middle" font-size="18">Enquiry agent</text><text x="510" y="91" text-anchor="middle" font-size="14">one per conversation</text>
+<rect class="box" x="800" y="30" width="180" height="90" rx="10"/>
+<text x="890" y="58" text-anchor="middle" font-size="18">Freight tools</text><text x="890" y="83" text-anchor="middle" font-size="14">prepare / quote</text><text x="890" y="105" text-anchor="middle" font-size="14">guarded hold / book</text>
+<rect class="data" x="400" y="220" width="220" height="100" rx="10"/>
+<text x="510" y="251" text-anchor="middle" font-size="20">Shared state</text><text x="510" y="277" text-anchor="middle" font-size="14">facts, policy, commitments</text><text x="510" y="300" text-anchor="middle" font-size="14">events + addressed work</text>
+<rect class="box" x="20" y="220" width="220" height="90" rx="10"/>
+<text x="130" y="255" text-anchor="middle" font-size="20">Dispatcher</text><text x="130" y="283" text-anchor="middle" font-size="14">delivers recorded work</text>
+<rect class="agent" x="20" y="390" width="220" height="70" rx="10"/>
+<text x="130" y="420" text-anchor="middle" font-size="20">Orchestrator</text><text x="130" y="445" text-anchor="middle" font-size="14">compares and allocates</text>
+<rect class="box" x="800" y="220" width="180" height="70" rx="10"/>
+<text x="890" y="250" text-anchor="middle" font-size="18">Events page</text><text x="890" y="276" text-anchor="middle" font-size="14">outside facts / time</text>
+<text x="300" y="60" text-anchor="middle" font-size="14">wake own handler</text>
+<text x="230" y="139" font-size="14">record input first</text>
+<text x="710" y="60" text-anchor="middle" font-size="14">tool calls</text>
+<text x="705" y="173" text-anchor="middle" font-size="14">read / record validated actions</text>
+<text x="528" y="142" font-size="14">current facts</text>
+<text x="710" y="243" text-anchor="middle" font-size="14">record changes</text>
+<text x="320" y="258" text-anchor="middle" font-size="14">events / notices</text>
+<text x="145" y="356" font-size="14">world events</text>
+<text x="340" y="374" font-size="14">read facts; write</text><text x="340" y="397" font-size="14">policy + notices</text>
+<text x="296" y="205" font-size="14">wake selected handler</text>
+<text x="400" y="485" font-size="14">The orchestrator chooses. Tools enforce. A notice triggers a fresh read.</text>
+</svg>
