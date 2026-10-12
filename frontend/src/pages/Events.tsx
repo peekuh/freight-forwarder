@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { useFreight } from '../FreightProvider';
-import { formatMoney, formatTime, scenarioOptions } from '../domain';
+import { formatMoney, formatTime, laneLabel, scenarioOptions } from '../domain';
 import type { ActionResult, Booking, Container, Estimate, ScenarioId } from '../domain';
 import './Events.css';
 
@@ -61,7 +61,7 @@ function CancelBooking({ booking, report }: { booking: Booking; report: Report }
       <h3>Current commitment</h3>
       <Facts items={[
         ['Shipper', booking.shipper],
-        ['Container', `${booking.containerId} · ${container?.route ?? 'Route unavailable'}`],
+        ['Container', `${booking.containerId} · ${laneLabel(container)}`],
         ['Status', 'Confirmed booking'],
         ['Booked volume', `${booking.volume} m³`],
         ['Agreed price', formatMoney(booking.priceMinor)],
@@ -185,7 +185,7 @@ function ScheduleForm({ container, report }: { container: Container; report: Rep
     <form className="events-form" onSubmit={handleSubmit} noValidate>
       <h3>Current schedule</h3>
       <Facts items={[
-        ['Route', container.route],
+        ['Route', `${laneLabel(container)} · ${container.route}`],
         ['Cutoff', formatTime(container.cutoffAt)],
         ['Departure', formatTime(container.departureAt)],
         ['Arrival', formatTime(container.arrivalAt)],
@@ -302,7 +302,7 @@ export default function Events() {
               <EstimateForm key={JSON.stringify(estimate)} estimate={estimate} report={report} />
             </> : <div className="events-empty"><h3>No fulfilment estimate available</h3><p>Send an enquiry in Chats. The agent fetches provider evidence; the resulting estimates become available here.</p></div>)}
             {mode === 'schedule' && (container ? <>
-              <label className="events-field events-target"><span>Container</span><select value={container.id} onChange={(event) => setContainerId(event.target.value)}>{state.containers.map((item) => <option key={item.id} value={item.id}>{item.id} · {item.route}</option>)}</select></label>
+              <label className="events-field events-target"><span>Container</span><select value={container.id} onChange={(event) => setContainerId(event.target.value)}>{state.containers.map((item) => <option key={item.id} value={item.id}>{item.id} · {laneLabel(item)} · {item.route}</option>)}</select></label>
               <ScheduleForm key={JSON.stringify(container)} container={container} report={report} />
             </> : <div className="events-empty"><h3>No container schedule available</h3><p>Reset a starting scenario below to restore its containers.</p></div>)}
             {mode === 'time' && <AdvanceTime report={report} />}

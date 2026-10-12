@@ -1,5 +1,5 @@
 import { useFreight } from '../FreightProvider';
-import { capacityFor, formatMoney, formatTime, sourceLabel, type Inquiry, type InquiryStatus } from '../domain';
+import { capacityFor, formatMoney, formatTime, laneLabel, sourceLabel, type Inquiry, type InquiryStatus } from '../domain';
 import './Dashboard.css';
 
 const statusLabels: Record<InquiryStatus, string> = {
@@ -65,6 +65,7 @@ export default function Dashboard() {
                   <span className="dashboard-container-status">{container.status === 'open' ? 'Open for loading' : container.status === 'closed' ? 'Loading closed' : 'Departed'}</span>
                 </div>
                 <dl className="dashboard-schedule">
+                  <div><dt>Lane · {container.route}</dt><dd>{laneLabel(container)}</dd></div>
                   <div><dt>Warehouse cutoff</dt><dd>{formatTime(container.cutoffAt)}</dd></div>
                   <div><dt>Departure</dt><dd>{formatTime(container.departureAt)}</dd></div>
                   <div><dt>Arrival</dt><dd>{formatTime(container.arrivalAt)}</dd></div>
@@ -121,8 +122,8 @@ export default function Dashboard() {
           {selected ? (
             <>
               <div className="dashboard-selected-heading"><h3>{selected.shipper}</h3><button type="button" onClick={() => { actions.selectChat(selected.chatId); actions.navigate('chats'); }}>Open chat <svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><path d="M4 10h12m-5-5 5 5-5 5" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" /></svg></button></div>
-              <div className="dashboard-conclusion"><span>Current facts</span><p>{conclusion}</p>{selectedContainer && <p className="dashboard-current-capacity">{selectedContainer.id}: {volume(capacityFor(state, selectedContainer.id).available)} available now.</p>}</div>
-              {selectedQuotes.map(quote => <p className="dashboard-offer-fact" key={quote.id}>Quote {quote.id} · {formatMoney(quote.priceMinor)} · {quote.status} · price valid until <time dateTime={quote.validUntil}>{formatTime(quote.validUntil)}</time>. Quote alone holds no capacity.</p>)}
+              <div className="dashboard-conclusion"><span>Current facts</span><p>{laneLabel(selected)}</p><p>{conclusion}</p>{selectedContainer && <p className="dashboard-current-capacity">{selectedContainer.id}: {volume(capacityFor(state, selectedContainer.id).available)} available now.</p>}</div>
+              {selectedQuotes.map(quote => <p className="dashboard-offer-fact" key={quote.id}>Quote {quote.id} · {laneLabel(quote)} · {formatMoney(quote.priceMinor)} · {quote.status} · price valid until <time dateTime={quote.validUntil}>{formatTime(quote.validUntil)}</time>. Quote alone holds no capacity.</p>)}
               {selectedReservationHistory.map(reservation => <p className="dashboard-offer-fact" key={reservation.id}>Reservation {reservation.id} · quote {reservation.quoteId} · {reservation.status} · {reservation.status === 'active' ? 'expires' : 'original hold deadline'} <time dateTime={reservation.expiresAt}>{formatTime(reservation.expiresAt)}</time>.{reservation.status !== 'active' ? ' No additional space is held.' : ''}</p>)}
               {selectedEstimates.length > 0 && <div className="dashboard-estimates"><h4>Fulfilment evidence</h4>{selectedEstimates.map((estimate) => {
                 const container = state.containers.find((item) => item.id === estimate.containerId);

@@ -4,9 +4,9 @@ export type InquiryStatus = 'open' | 'waitlisted' | 'quoted' | 'reserved' | 'boo
 export type Source = 'customer' | 'agent' | 'system' | 'seed';
 export interface Message { id: string; sender: 'shipper' | 'forwarder'; text: string; at: string; source: Source; quoteId?: string; reservationId?: string; bookingId?: string }
 export interface Chat { id: string; shipper: string; inquiryId: string | null; messages: Message[] }
-export interface Inquiry { id: string; chatId: string; shipper: string; volume: number | null; status: InquiryStatus; containerId: string | null; summary: string; responseDueAt?: string; agentState: 'idle' | 'working' | 'waiting' | 'error'; waitingReason?: string }
-export interface Container { id: string; route: string; capacity: number; booked: number; reserved: number; available: number; cutoffAt: string; departureAt: string; arrivalAt: string; status: 'open' | 'closed' | 'departed' }
-export interface Quote { id: string; inquiryId: string; chatId: string; shipper: string; containerId: string; volume: number; priceMinor: number; issuedAt: string; validUntil: string; departureAt: string; arrivalAt: string; status: 'sent' | 'superseded' | 'withdrawn' }
+export interface Inquiry { id: string; chatId: string; shipper: string; origin: string | null; destination: string | null; volume: number | null; status: InquiryStatus; containerId: string | null; summary: string; responseDueAt?: string; agentState: 'idle' | 'working' | 'waiting' | 'error'; waitingReason?: string }
+export interface Container { id: string; route: string; origin: string; destination: string; capacity: number; booked: number; reserved: number; available: number; cutoffAt: string; departureAt: string; arrivalAt: string; status: 'open' | 'closed' | 'departed' }
+export interface Quote { id: string; inquiryId: string; chatId: string; shipper: string; containerId: string; origin: string; destination: string; volume: number; priceMinor: number; issuedAt: string; validUntil: string; departureAt: string; arrivalAt: string; status: 'sent' | 'superseded' | 'withdrawn' }
 export interface Reservation { id: string; quoteId: string; inquiryId: string; chatId: string; shipper: string; containerId: string; volume: number; createdAt: string; expiresAt: string; status: 'active' | 'converted' | 'released' | 'expired' }
 export interface Booking { id: string; inquiryId: string | null; shipper: string; containerId: string; volume: number; priceMinor: number; status: 'confirmed' | 'cancelled'; quoteId?: string; reservationId?: string }
 export interface Estimate { id: string; inquiryId: string; containerId: string; status: 'provisional' | 'confirmed' | 'unavailable'; warehouseArrivalAt: string | null; confirmByAt: string | null; collectionMinor: number | null; handlingMinor: number | null; otherMinor: number | null; revision: number }
@@ -24,6 +24,9 @@ export const scenarioOptions: { id: ScenarioId; label: string; description: stri
 export function capacityFor(state: WorldSnapshot, containerId: string) {
   const container = state.containers.find(c => c.id === containerId);
   return { booked: container?.booked ?? 0, reserved: container?.reserved ?? 0, available: container?.available ?? 0, total: container?.capacity ?? 0 };
+}
+export function laneLabel(lane?: { origin: string | null; destination: string | null }) {
+  return `${lane?.origin?.trim() || 'Origin unknown'} → ${lane?.destination?.trim() || 'Destination unknown'}`;
 }
 const dateFormatter = new Intl.DateTimeFormat('en-GB', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'UTC', hourCycle: 'h23' });
 export function formatTime(iso: string | null) { return iso === null ? 'Unknown' : `${dateFormatter.format(new Date(iso))} UTC`; }

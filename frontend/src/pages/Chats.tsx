@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { useFreight } from '../FreightProvider';
-import { agentLabel, formatMoney, formatTime, sourceLabel, type Chat, type FreightState, type Quote, type Reservation } from '../domain';
+import { agentLabel, formatMoney, formatTime, laneLabel, sourceLabel, type Chat, type FreightState, type Quote, type Reservation } from '../domain';
 import './Chats.css';
 
 function chatState(chat: Chat, state: FreightState) {
@@ -21,12 +21,13 @@ function QuoteMessage({ quote }: { quote: Quote }) {
       <dl className="chats-offer-facts">
         <div><dt>Total price</dt><dd>{formatMoney(quote.priceMinor)}</dd></div>
         <div><dt>Shipment volume</dt><dd>{quote.volume} m³ · {quote.containerId}</dd></div>
+        <div><dt>Lane</dt><dd>{laneLabel(quote)}</dd></div>
         <div><dt>Departure</dt><dd>{formatTime(quote.departureAt)}</dd></div>
         <div><dt>Destination warehouse arrival</dt><dd>{formatTime(quote.arrivalAt)}</dd></div>
         <div className="chats-offer-expiry"><dt>Price valid until</dt><dd>{formatTime(quote.validUntil)}</dd></div>
       </dl>
       <p className="chats-offer-state-note">A quote alone does not hold space or confirm a booking. Space remains subject to availability.</p>
-      <p><strong>Service:</strong> collection, consolidation and transport to the destination warehouse. Arrival is estimated warehouse delivery, not port arrival.</p>
+      <p><strong>Service:</strong> collection and consolidation at {quote.origin.trim() || 'an unknown origin'}, with transport to {quote.destination.trim() || 'an unknown destination'} warehouse. Arrival is estimated warehouse delivery, not port arrival.</p>
       <p><strong>Not included:</strong> customs, duties, insurance or last-mile delivery.</p>
     </section>
   );
