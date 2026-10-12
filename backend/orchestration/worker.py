@@ -56,16 +56,18 @@ def progress(session, title, detail, kind="decision"):
 
 
 def model_delivery(item):
-    """Keep private allocator rationale in the durable audit inbox, not the customer agent."""
+    """Deliver operational work without forwarding private policy summaries or event bodies."""
     if item.session.kind == AgentSession.Kind.INQUIRY:
+        instruction = item.payload.get("instruction") if item.payload.get("kind") == "orchestrator.notice" else None
         return {
             "kind": item.payload.get("kind", "business.update"),
             "eventId": str(item.event_id) if item.event_id is not None else None,
             "inquiryId": item.session.inquiry_id,
-            "instruction": (
-                "An update is addressed to this enquiry. Use the authoritative current own "
-                "requirements, transcript, evidence and operational policy to decide what is "
-                "supported. The notice itself does not grant capacity or establish a commitment."
+            "instruction": instruction or (
+                "An update is addressed to this enquiry. Read current own requirements, "
+                "transcript, evidence and operational policy. Investigation and assessment "
+                "refresh do not require permission to reserve space. A notice never grants "
+                "capacity or overrides domain checks."
             ),
         }
     return item.payload

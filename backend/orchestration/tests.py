@@ -136,7 +136,7 @@ class DurableRuntimeTests(TransactionTestCase):
                 "expected_revision": self.world.allocation_revision,
                 "decisions": [{"inquiryId": self.inquiry.id, "containerId": None, "action": "wait", "reason": "Investigate current provider evidence"}],
                 "summary": "Handler must investigate before reserving.",
-                "notify_inquiry_ids": recipients,
+                "notifications": [{"inquiry_id": recipient, "instruction": "Re-fetch your provider evidence and refresh the assessment before waiting for allocation."} for recipient in recipients],
             },
         }])]})
 

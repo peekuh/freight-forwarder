@@ -45,6 +45,27 @@ class RequirementsPatch(BaseModel):
     status: Literal["open", "waitlisted", "closed"] | None = Field(default=None, description="Customer-supported lifecycle change only: waiting requires opt-in, closed requires withdrawal; do not set quoted/reserved/booked here.")
 
 
+class AllocationDecision(BaseModel):
+    """The existing domain policy contract; commercial judgment stays with the model."""
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    inquiryId: str = Field(min_length=1, description="Existing enquiry addressed by this decision.")
+    containerId: str | None = Field(default=None, min_length=1, description="Concrete departure for a new allow; may be omitted for enquiry-wide waiting.")
+    action: Literal["allow", "wait", "needs_evidence"]
+    reason: str = Field(min_length=1, description="Private allocation explanation, including any reconsideration conditions; never a customer instruction.")
+    revisitAt: AwareDatetime | None = Field(default=None, description="Optional future simulation time for reconsideration, respecting quote and customer deadlines.")
+
+
+class InquiryNotice(BaseModel):
+    """Recipient-specific work, separate from private allocation rationale."""
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    inquiry_id: str = Field(min_length=1, description="Existing enquiry whose handler needs this operational update.")
+    instruction: str = Field(min_length=1, description="Actionable guidance for this handler: what changed, which own sources to re-fetch, and what to do before waiting. Do not include other customers' identities, prices, costs, margins or comparative allocation rationale.")
+
+
 class FreightState(MessagesState):
     work_id: int
     waiting_reason: str
@@ -110,34 +131,44 @@ def make_tools(session):
 
     if session.kind == AgentSession.Kind.ORCHESTRATOR:
         @tool
-        def publish_policy(expected_revision: int, decisions: list[dict[str, Any]], summary: str, notify_inquiry_ids: list[str], runtime: ToolRuntime) -> dict:
-            """Atomically publish policy AND durable notices to model-selected enquiry recipients.
+        def publish_policy(expected_revision: int, decisions: list[AllocationDecision], summary: str, notifications: list[InquiryNotice], runtime: ToolRuntime) -> dict:
+            """Atomically publish allocation policy and recipient-specific operational tasks.
 
-            A decision is {inquiryId, containerId|null, action:allow/wait/needs_evidence, reason,
-            revisitAt?}. notify_inquiry_ids explicitly selects handlers who must investigate,
-            reserve, or communicate this policy; include permitted handlers needing to act.
-            An allow is permission to ATTEMPT reservation, not allocated/held space.
-            Quotes never consume capacity. This operation itself does not reserve or book.
+            A decision is {inquiryId, containerId|null, action:allow/wait/needs_evidence,
+            reason, revisitAt?}; expected_revision is the reviewed allocationRevision.
+            Decisions and summary are PRIVATE allocation rationale. notifications contains
+            {inquiry_id, instruction} for each selected handler. A stale assessment notice
+            must explicitly ask it to re-fetch evidence with prepare_options before waiting;
+            investigation needs no allocation permission. Send allowed handlers instructions
+            to act on current policy. Never copy comparative rationale into instructions.
+            Policy permission itself holds no space, and quoting needs no policy approval.
             """
             def publish_and_notify():
                 with transaction.atomic():
-                    policy = services.publish_policy(run_id=run_id, expected_revision=expected_revision, decisions=decisions, summary=summary)
-                    notices = [
-                        notify_inquiry(
-                            run_id=run_id, inquiry_id=recipient, reason=summary,
-                            deduplication_key=f"{run_id}:policy:{command_id(session, runtime, 'policy')}:{recipient}",
-                        )
-                        for recipient in dict.fromkeys(notify_inquiry_ids)
-                    ]
+                    policy = services.publish_policy(run_id=run_id, expected_revision=expected_revision, decisions=[decision.model_dump(mode="json", exclude_unset=True) for decision in decisions], summary=summary)
+                    recipients = set()
+                    notices = []
+                    for notice in notifications:
+                        if notice.inquiry_id in recipients:
+                            continue
+                        recipients.add(notice.inquiry_id)
+                        notices.append(notify_inquiry(
+                            run_id=run_id, inquiry_id=notice.inquiry_id, instruction=notice.instruction,
+                            deduplication_key=f"{run_id}:policy:{command_id(session, runtime, 'policy')}:{notice.inquiry_id}",
+                        ))
                     return {**policy, "notifications": notices}
 
             return domain_call(publish_and_notify)
 
         @tool("notify_inquiry")
-        def addressed_notice(inquiry_id: str, reason: str, runtime: ToolRuntime) -> dict:
-            """Durably wake one relevant enquiry handler with a specific reason to read shared facts."""
+        def addressed_notice(inquiry_id: str, instruction: str, runtime: ToolRuntime) -> dict:
+            """Send actionable operational guidance to one selected enquiry handler.
+
+            Explain the own source/change and needed investigation. Refreshing assessments
+            is allowed even while reservation policy says wait. No other-customer rationale.
+            """
             return domain_call(
-                notify_inquiry, run_id=run_id, inquiry_id=inquiry_id, reason=reason,
+                notify_inquiry, run_id=run_id, inquiry_id=inquiry_id, instruction=instruction,
                 deduplication_key=f"{run_id}:notice:{command_id(session, runtime, 'notice')}",
             )
 

@@ -80,21 +80,23 @@ def dispatch_events(batch_size=100):
         return len(events)
 
 
-def notify_inquiry(run_id, inquiry_id, reason, deduplication_key, event_id=None):
+def notify_inquiry(run_id, inquiry_id, instruction, deduplication_key, event_id=None):
     from freight.models import Inquiry, World
 
     with transaction.atomic():
         world = World.objects.select_for_update().get(pk=1)
         if world.run_id != run_id:
             raise DomainError("stale_run", "This notification belongs to a previous run.")
+        if not isinstance(instruction, str) or not instruction.strip():
+            raise DomainError("invalid_instruction", "An enquiry notice needs an actionable operational instruction.", status=400)
         if not Inquiry.objects.filter(pk=inquiry_id, run_id=run_id).exists():
             raise DomainError("inquiry_not_found", "The addressed enquiry does not exist.", status=404)
         session = session_for(run_id, inquiry_id)
         item, created = WorkItem.objects.get_or_create(
             deduplication_key=deduplication_key,
-            defaults={"session": session, "event_id": event_id, "payload": {"kind": "orchestrator.notice", "reason": reason}},
+            defaults={"session": session, "event_id": event_id, "payload": {"kind": "orchestrator.notice", "instruction": instruction.strip()}},
         )
-        return {"ok": True, "workId": str(item.id), "inquiryId": inquiry_id, "queued": created, "reason": reason}
+        return {"ok": True, "workId": str(item.id), "inquiryId": inquiry_id, "queued": created, "instruction": instruction.strip()}
 
 
 def heartbeat(run_id):
