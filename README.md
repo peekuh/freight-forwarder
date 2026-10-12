@@ -89,6 +89,8 @@ the SDK endpoint.
 
 Use the [operator runbook](docs/demo-runbook.md) for copy-paste requests and exact UI steps for all five scenarios.
 
+For the full architecture story, open the [11-slide implementation walkthrough](docs/implementation-walkthrough.html) or its [PDF version](docs/implementation-walkthrough.pdf). It explains the records, agents, tools, shared-state communication, and a worked enquiry without a tech-stack deep dive.
+
 Use Chats to greet, ask questions, or paste shipment requirements. Include origin and destination, volume, pickup zone, readiness, and latest delivery when known. Missing endpoints are clarified; the system does not assume a lane from its seed data. Deadlines and acceptance of an actual reservation also go through chat.
 
 Use Events for confirmed booking cancellation, updated collection evidence/costs, schedule updates, and manual time advancement. Those change facts, not agent decisions. Dashboard shows the enquiries, actual progress, and booked/reserved/available capacity.
