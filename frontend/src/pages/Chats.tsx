@@ -51,6 +51,7 @@ export default function Chats() {
   const selected = state.chats.find((chat) => chat.id === state.selectedChatId) ?? null;
   const transcriptRef = useRef<HTMLDivElement>(null);
   const composerRef = useRef<HTMLTextAreaElement>(null);
+  const messageHistoryRef = useRef<{ scope: string; ids: Set<string> } | null>(null);
   const [showConversations, setShowConversations] = useState(false);
   const [savedNotice, setSavedNotice] = useState<{ chatId: string; message: string } | null>(null);
   const messageCount = selected?.messages.length ?? 0;
@@ -67,6 +68,26 @@ export default function Chats() {
     const transcript = transcriptRef.current;
     if (transcript) transcript.scrollTop = transcript.scrollHeight;
   }, [selected?.id, messageCount, activityVisible]);
+
+  useEffect(() => {
+    const transcript = transcriptRef.current;
+    const scope = `${state.runId}:${selected?.id ?? ''}`;
+    const messages = selected?.messages ?? [];
+    const previous = messageHistoryRef.current;
+    if (transcript && previous?.scope === scope && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      const easing = getComputedStyle(transcript).getPropertyValue('--ease-out').trim();
+      for (const message of messages) {
+        if (message.source !== 'seed' && !previous.ids.has(message.id)) {
+          transcript.querySelector(`[data-message-id="${CSS.escape(message.id)}"]`)?.animate(
+            [{ opacity: 0, transform: 'translateY(6px)' }, { opacity: 1, transform: 'translateY(0)' }],
+            { duration: 180, easing },
+          );
+        }
+      }
+    }
+    // Reopening a chat or resetting the world must not replay its message history.
+    messageHistoryRef.current = { scope, ids: new Set(messages.map(message => message.id)) };
+  }, [state.runId, selected?.id, selected?.messages]);
 
   const send = async () => {
     if (!selected || !selected.draft.trim() || sending) return;
@@ -148,7 +169,7 @@ export default function Chats() {
                     const quote = message.quoteId ? state.quotes.find(item => item.id === message.quoteId && item.chatId === selected.id) : undefined;
                     const reservation = message.reservationId ? state.reservations.find(item => item.id === message.reservationId && item.chatId === selected.id) : undefined;
                     return (
-                      <li key={message.id} className={`chats-message chats-message--${message.sender}`}>
+                      <li key={message.id} data-message-id={message.id} className={`chats-message chats-message--${message.sender}`}>
                         <div className="chats-message-meta">
                           <strong>{message.sender === 'shipper' ? selected.shipper : 'Forwarder'}</strong>
                           <span>{sourceLabel(message.source)}</span>

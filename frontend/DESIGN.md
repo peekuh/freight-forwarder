@@ -87,7 +87,7 @@ A 208px desktop rail sits beside a minmax(0, 1fr) workspace. Workspace padding i
 
 ## Elevation & Depth
 
-Depth is tonal layering and quiet one-pixel boundaries, not shadows. No gradients or glass. The only intentional motion is capacity-state transition in the dashboard; reduced-motion preferences disable transitions and animations.
+Depth is tonal layering and quiet one-pixel boundaries, not shadows. No gradients or glass. Motion is limited to the existing dashboard capacity transition, new-message arrival, real working/submission dots and primary-action press feedback. Message arrival uses a 180ms opacity/6px translation with `--ease-out`; pointer presses use a 160ms transition to 0.97 scale. Working dots cycle opacity over 1.2 seconds to indicate continuing activity, not a predicted completion time. Opening a chat does not animate its existing history. Navigation and data tables stay still. Reduced-motion preferences disable all added movement and cycling; the textual activity label remains visible.
 
 ## Shapes
 

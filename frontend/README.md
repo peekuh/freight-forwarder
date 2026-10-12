@@ -41,6 +41,14 @@ npm run preview
 
 The only frontend-owned state is navigation, selection, drafts, form inputs and connection/submission feedback. Freight data is never saved to browser localStorage. Server chats survive a page reload; unsent drafts do not.
 
+## Demo polish and motion
+
+- New messages enter over 180ms using opacity and a small vertical translation. Existing history never replays when switching chats or resetting the world.
+- Working/submission dots gently cycle opacity; no fake progress, estimated completion time or thinking transcript is generated.
+- Primary chat/event actions have 160ms pointer-press feedback. Navigation, enquiry selection and keyboard focus are not animated.
+- `prefers-reduced-motion` disables the added message motion, cycling dots and press transforms; all text and controls remain available.
+- The full waiting reason stays in a native keyboard-accessible disclosure, with a bounded scrolling area for long details.
+
 ## Starting fixtures
 
 All begin at **12 October 2026, 09:00 UTC**. Select a fixture and reset in Events.
@@ -59,6 +67,6 @@ Dates are UTC, money is integer USD cents internally, and volume is m³. Service
 
 This is a local operator demo, not authenticated production freight software. No payments, uploads, guided shipper intake, carrier marketplace or real collection-provider integration are introduced. The seeded provider supplies evidence; the configured model and LangGraph worker make decisions.
 
-The frontend integration has not been independently built or exercised during implementation; the parent integration pass owns TypeScript/build checks and live API/model/browser verification. Existing images in `.impeccable/review/` document the earlier visual design, not evidence of connected execution.
+The `ui/demo-polish` pass built successfully with `npm run build` (TypeScript and Vite). Chromium checks covered the live read-only chat layout and controlled API-snapshot states for submission, working, waiting, idle, error, offline and disconnection; chat switching, keyboard send, draft preservation during a send, long waiting details, reduced motion, and 320px/390px/desktop layouts were exercised. Dashboard navigation and opening/cancelling the reset dialog were also checked. No backend code, actual freight mutations or model scenario runs were needed for this cosmetic pass. This is browser/UI evidence, not proof of a complete freight-agent workflow or real-device animation performance. Existing images in `.impeccable/review/` document the earlier visual design.
 
 `PRODUCT.md` captures product scope; `UI-PLAN.md` describes the current page/provider contract. `DESIGN.md` and `.impeccable/design.json` retain the visual system. `FreightProvider`, `useDesk()` and `useFreight()` centralize API state and asynchronous actions; `src/domain.ts` follows the [HTTP implementation contract](../docs/implementation-contract.md).
