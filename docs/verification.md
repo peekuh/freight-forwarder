@@ -76,6 +76,25 @@ This browser run also exposed and corrected auto-generated chat labels being reu
 - Final `make test`: **67 passed**. Final frontend TypeScript/Vite build passed. Migration consistency check reported no changes. New coverage includes missing/unsupported/directional endpoints, independent lanes, migration preservation, sparse endpoint follow-ups, and complete refresh of rejected alternatives.
 - Browser-checked current desktop/mobile lane labels and quote details: distinct stored endpoints are visible, no horizontal overflow or runtime errors. Historical messages are preserved rather than rewritten.
 
+## Assessment-refresh and expired-hold regression
+
+- `uv run python manage.py test freight orchestration --noinput`: **71 passed**. New native-tool coverage checks that a provider-confirmation task reaches its selected handler without private comparative rationale, the handler can refresh its own assessment while reservation is forbidden, and malformed policy arguments cannot publish policy/notices before a corrected call succeeds.
+- Real API/model runs used a separate `freight_notice_verification` database on port 8002. The current operator run and chats were not reset. Customer messages and provider updates went through HTTP; no policy, reservation, or booking was injected through domain services.
+- The fixture starts with 24 m³ booked and 6 m³ available, rather than the original illustrative 5 m³. A's 4 m³ quote used provisional estimate revision 1; a status-only provider confirmation led to a refreshed assessment and a real five-minute hold without another customer prompt.
+
+| Late-acceptance branch | Observed terminal outcome |
+|---|---|
+| B books after A's expiry | A's hold expired. B accepted naturally and booked 3 m³. A's later natural acceptance received an explicit explanation that 3 m³ remained against its 4 m³ requirement. No A hold/booking, no resurrection, B's booking unchanged. Ledger: 27 booked / 0 reserved / 3 available. |
+| Enough capacity remains | After A's original hold expired, its natural late acceptance led to revalidation, a different reservation, and a booking. The original hold remained expired. Ledger: 28 booked / 0 reserved / 2 available. |
+
+An earlier rehearsal exposed repeated unsupported policy-decision fields and a recursion-limit error; it was not counted as a pass. The native tool now exposes the existing decision contract as a Pydantic schema. The successful rerun used unchanged allocation/capacity guards. Positive-branch verification run: `6087ca0e-d914-4d1e-a7ed-974ff6e8a36a`.
+
+A separate settled-handler check waited for all preceding work to finish before confirming provider estimate `2d559250-d94a-44ca-bfff-d25ed9a9a0d7`. The native checkpoint shows the addressed instruction to refresh against revision 2, followed by `prepare_options`, progress, and waiting. The proposal advanced from estimate revision 1 to 2, and a real five-minute hold appeared with only the original customer message—no nudge or forced refresh.
+
+- Enquiry session: `b7f40828-ee9d-4e6e-91ca-4337a068850a:inquiry:cce5ad9f-bf2e-495f-a59a-5ec19119e2fa`.
+- Orchestrator session: `b7f40828-ee9d-4e6e-91ca-4337a068850a:orchestrator:global`.
+- Neatlogs search independently returned enquiry trace `9ca3f2b4419ca628d51157d96e72e1bf` from this run, marked successful with zero errored spans. Ordinary search works; selective projection/context remains disabled by the server rollout.
+
 ## Boundaries
 
 These results demonstrate the named workflows and tested invariants, not universal correctness for arbitrary customer language. Model access is required, calls are billed to the configured account, and model latency can vary. The provider and freight ledger are simulated. This is a localhost single-operator demo without production authentication, payments, customs processing, or real carrier bookings. Jev is not used.
