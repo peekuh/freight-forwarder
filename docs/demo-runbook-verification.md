@@ -1,8 +1,12 @@
-# Browser verification of the demo runbooks
+# Historical browser verification of the demo runbooks
 
-## What was exercised
+## Superseded staging and limits
 
-All seven scenarios were exercised against the current working tree based on HEAD `79e11abb3b36f9e2e2115d2638d1d033d35395ff`. The browser used the real frontend on port 5468, proxied to a real API on port 8002 and an agent worker against the separate PostgreSQL database `freight_ui_runbooks_79e11abb`. The operator's existing app and database were not reset.
+This record predates the genuine-competition correction. Its competition, collection-delay, cost-revision, and first-A confirmation sequences used the now-rejected first-enquiry provider staging. Keep the observed outcomes as historical evidence only. They do not prove genuine equal-evidence competition, current notice/model freshness, or any newly changed runbook. Normal manual timing can now produce an earlier protected A hold or an already-issued quote. No renewed all-seven pass is claimed here.
+
+## What was exercised historically
+
+All seven earlier scenarios were exercised against the then-current working tree based on HEAD `79e11abb3b36f9e2e2115d2638d1d033d35395ff`. The browser used the real frontend on port 5468, proxied to a real API on port 8002 and an agent worker against the separate PostgreSQL database `freight_ui_runbooks_79e11abb`. The operator's existing app and database were not reset.
 
 Customer messages, new chats, resets, provider changes, cancellations, and clock advancement used the actual UI. Read-only snapshots checked the resulting records. No API write commands, forced reservations, policy injections, or fabricated assistant replies were used. Model status reported `gpt-5.4`.
 
