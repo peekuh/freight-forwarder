@@ -267,7 +267,7 @@ Keep future script events hidden from this runtime view and from the agent. No g
 - All displayed business deadlines use simulation time consistently across personas and observer context.
 - A paused clock pauses reservation countdowns. Time advancement can trigger expiry without a new customer message.
 - Background activity on another enquiry does not freeze the current conversation or prevent submitting a new enquiry.
-- An issued offer is not shown until its hold exists; a booking is not shown until confirmation exists.
+- An issued quote may appear without a hold and consumes no capacity. A hold appears only after a successful reservation; a booking appears only after actual confirmation. Existing valid holds remain confirmable during allocation review.
 - Refreshing or switching context loads current authoritative state rather than replaying actions.
 - If an external runner resets the scenario, clear the prior run's active timers and actionable offers, and indicate that a new demo run has loaded. Historical data from a previous run must not masquerade as current state.
 - Do not use wall-clock animations or fixed delays to fake processing or simulate expiry independently of the shared clock.

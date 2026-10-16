@@ -16,7 +16,7 @@ export interface FreightState extends Omit<WorldSnapshot, 'chats'> { page: Page;
 export interface ActionResult { ok: boolean; message: string; entityId?: string; runId?: string; revision?: number; code?: string }
 export const DEFAULT_HOLD_MINUTES = 5;
 export const scenarioOptions: { id: ScenarioId; label: string; description: string }[] = [
-  { id: 'competition', label: 'Competing enquiries', description: '24 m³ booked; 6 m³ available. Submit independent enquiries while the first collection estimate is provisional.' },
+  { id: 'competition', label: 'Competing enquiries', description: '24 m³ booked; 6 m³ available. Complete supported enquiries receive confirmed evidence. Timing and commercial assessment determine which can reserve.' },
   { id: 'recovery', label: 'Capacity recovery', description: '25 + 3 m³ booked. Cancel the 3 m³ commitment to trigger real re-evaluation of waiting enquiries.' },
   { id: 'booked', label: 'Booking confirmed', description: '29 m³ booked with historical quote and converted hold. Advancing time does not subtract the hold twice.' },
   { id: 'collection-delay', label: 'Collection delay', description: 'C1 has 25 m³ booked; C2 is empty. Update collection evidence to test feasible departures and delivery deadlines.' },

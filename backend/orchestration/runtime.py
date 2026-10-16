@@ -1,10 +1,13 @@
 """Durable delivery and status metadata; business relevance belongs to the allocator."""
 
+import json
 from datetime import timedelta
 
 from django.conf import settings
 from django.db import transaction
+from django.db.models import Max
 from django.utils import timezone
+from langchain_core.messages import HumanMessage
 
 from core.errors import DomainError
 from orchestration.models import AgentSession, WorkItem
@@ -97,6 +100,54 @@ def notify_inquiry(run_id, inquiry_id, instruction, deduplication_key, event_id=
             defaults={"session": session, "event_id": event_id, "payload": {"kind": "orchestrator.notice", "instruction": instruction.strip()}},
         )
         return {"ok": True, "workId": str(item.id), "inquiryId": inquiry_id, "queued": created, "instruction": instruction.strip()}
+
+
+def _notice_log(session):
+    return WorkItem.objects.select_related("session").filter(
+        session=session, session__run_id=session.run_id, payload__kind="orchestrator.notice",
+    ).exclude(status=WorkItem.Status.CANCELLED)
+
+
+def notice_frontier(session):
+    """Caller holds World, as every production notice writer does."""
+    return _notice_log(session).aggregate(value=Max("id"))["value"] or 0
+
+
+def addressed_notices(session, after_id=0):
+    """Read safe addressed work without acknowledging its delivery lifecycle."""
+    return list(_notice_log(session).filter(id__gt=after_id).order_by("id")), notice_frontier(session)
+
+
+def model_delivery(item):
+    if item.payload.get("kind") == "world.reset":
+        return {
+            "kind": "world.reset",
+            "eventId": str(item.event_id) if item.event_id is not None else None,
+            "inquiryId": item.session.inquiry_id,
+            "payload": {key: value for key, value in item.payload.get("payload", {}).items()
+                if key in ("runId", "at", "revision", "allocationRevision")},
+        }
+    if item.session.kind == AgentSession.Kind.INQUIRY:
+        instruction = item.payload.get("instruction") if item.payload.get("kind") == "orchestrator.notice" else None
+        return {
+            "kind": item.payload.get("kind", "business.update"),
+            "eventId": str(item.event_id) if item.event_id is not None else None,
+            "inquiryId": item.session.inquiry_id,
+            "instruction": instruction or (
+                "An update is addressed to this enquiry. Read current own requirements, "
+                "transcript, evidence and operational policy. Investigation and assessment "
+                "refresh do not require permission to reserve space. A notice never grants "
+                "capacity or overrides domain checks."
+            ),
+        }
+    return item.payload
+
+
+def delivery_message(item):
+    return HumanMessage(
+        id=f"work-{item.id}",
+        content="A durable business delivery arrived. Read fresh context and act only on current facts.\n" + json.dumps(model_delivery(item)),
+    )
 
 
 def heartbeat(run_id):

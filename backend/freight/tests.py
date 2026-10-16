@@ -34,11 +34,11 @@ class DomainHelpers:
             service.update_requirements(self.run, inquiry.id, [received["entityId"]], {"volume": volume, "origin": origin, "destination": destination, "pickupZone": "Z1", "cargoReadyAt": service.iso(START), "latestDeliveryAt": "2026-10-20T18:00:00Z"}, f"{volume} m³ from {origin} to {destination}.")
         return inquiry, received["entityId"]
 
-    def offer(self, inquiry, container="C1", *, confirm=True):
+    def offer(self, inquiry, container="C1", *, provisional=False):
         service.ensure_estimates(self.run, inquiry.id)
         estimate = inquiry.estimates.get(container_id=container)
-        if confirm and estimate.status != "confirmed":
-            service.update_estimate(self.run, estimate.id, command_id(), {"status": "confirmed"})
+        if provisional:
+            service.update_estimate(self.run, estimate.id, command_id(), {"status": "provisional"})
         service.record_proposal(self.run, inquiry.id, container)
         return service.send_quote(self.run, inquiry.id, container, command_id())
 
@@ -87,7 +87,7 @@ class FreightInvariantTests(DomainHelpers, TestCase):
 
     def test_quotes_consume_no_capacity_and_do_not_need_review_clearance(self):
         inquiry, _ = self.customer()
-        quote = self.offer(inquiry, confirm=False)
+        quote = self.offer(inquiry, provisional=True)
         self.assertTrue(service.get_world().review_required)
         state = service.snapshot()
         self.assertEqual(state["containers"][0]["available"], 6)

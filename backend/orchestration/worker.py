@@ -1,6 +1,5 @@
 """A bounded concurrent worker; LangGraph owns conversations and checkpoint recovery."""
 
-import json
 from concurrent.futures import ThreadPoolExecutor
 from threading import Event as StopEvent
 
@@ -9,7 +8,6 @@ from psycopg.conninfo import make_conninfo
 from django.conf import settings
 from django.db import close_old_connections, connections
 from django.utils import timezone
-from langchain_core.messages import HumanMessage
 from langgraph.checkpoint.postgres import PostgresSaver
 
 from core.errors import DomainError
@@ -17,7 +15,7 @@ from freight import services
 from orchestration.graphs import build_graph
 from orchestration.models import AgentSession, WorkItem
 from orchestration.runtime import (
-    check_run, claim_work, dispatch_events, finish_work, heartbeat, recover_work, session_for,
+    check_run, claim_work, delivery_message, dispatch_events, finish_work, heartbeat, recover_work, session_for,
 )
 from orchestration.telemetry import shutdown_tracing, trace_session
 
@@ -54,24 +52,6 @@ def progress(session, title, detail, kind="decision"):
             raise
 
 
-def model_delivery(item):
-    """Deliver operational work without forwarding private policy summaries or event bodies."""
-    if item.session.kind == AgentSession.Kind.INQUIRY:
-        instruction = item.payload.get("instruction") if item.payload.get("kind") == "orchestrator.notice" else None
-        return {
-            "kind": item.payload.get("kind", "business.update"),
-            "eventId": str(item.event_id) if item.event_id is not None else None,
-            "inquiryId": item.session.inquiry_id,
-            "instruction": instruction or (
-                "An update is addressed to this enquiry. Read current own requirements, "
-                "transcript, evidence and operational policy. Investigation and assessment "
-                "refresh do not require permission to reserve space. A notice never grants "
-                "capacity or overrides domain checks."
-            ),
-        }
-    return item.payload
-
-
 def execute_work(item, connection_string):
     close_old_connections()
     session = item.session
@@ -98,10 +78,7 @@ def execute_work(item, connection_string):
                     "work_id": item.id,
                     "waiting_reason": "",
                     "customer_message_emitted": False,
-                    "messages": [HumanMessage(
-                        id=f"work-{item.id}",
-                        content="A durable business delivery arrived. Read fresh context and act only on current facts.\n" + json.dumps(model_delivery(item)),
-                    )],
+                    "messages": [delivery_message(item)],
                 }, config, durability="sync")
             # A completed checkpoint for this item closes the graph->inbox crash window.
             check_run(session.run_id)

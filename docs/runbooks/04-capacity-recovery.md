@@ -8,6 +8,8 @@ Use the [operator runbook](../demo-runbook.md) for startup and shared controls. 
 
 Use **Capacity recovery**. C1 serves Singapore to Rotterdam and starts with historical confirmed bookings of 25 m³ and 3 m³. Its 30 m³ ledger has 28 booked, 0 reserved, and 2 available. The clock starts at 12 October 2026, 09:00.
 
+Complete supported A requirements receive ordinary confirmed provider evidence. Only the actual 2 m³ headroom blocks its 4 m³ hold. Do not create uncertainty or a timing gate. This guide is a contract awaiting renewed execution after the fixture-integrity change; earlier observations are historical.
+
 ## Operator steps
 
 1. Open **Events**. Under **Starting scenario**, choose **Capacity recovery** in **Scenario to restore**. Click **Reset demo**, then **Reset demo** in the confirmation dialog. This replaces every chat and draft in the shared run. Wait for **Latest server result** to report **Server acknowledged**.

@@ -11,7 +11,7 @@ from langgraph.prebuilt import ToolNode
 from freight import services
 from freight.models import Activity, Reservation
 from freight.tests import DomainHelpers, command_id
-from orchestration.graphs import FreightState, after_tools, make_tools
+from orchestration.graphs import FreightState, after_tools, load_agent_context, make_tools
 from orchestration.runtime import session_for
 from orchestration.test_support import database_node, execute_tool_with_connection_cleanup
 
@@ -37,7 +37,8 @@ class BlockedReservationToolTests(DomainHelpers, TransactionTestCase):
         builder.add_conditional_edges("tools", after_tools, {END: END, "context": "context"})
         builder.add_edge("context", END)
         call_id = str(uuid4())
-        result = builder.compile().invoke({"waiting_reason": "", "messages": [AIMessage(content="", tool_calls=[{
+        reviewed = load_agent_context(session, {})["context_basis"]
+        result = builder.compile().invoke({"reviewed_basis": reviewed, "waiting_reason": "", "messages": [AIMessage(content="", tool_calls=[{
             "name": "reserve_space", "id": call_id, "type": "tool_call", "args": {"quote_id": quote["id"]},
         }])]})
         message = result["messages"][-1]
@@ -64,7 +65,7 @@ class BlockedReservationToolTests(DomainHelpers, TransactionTestCase):
 
     def test_unconfirmed_provider_evidence_ends_turn_waiting_for_evidence(self):
         inquiry, _ = self.customer()
-        quote = self.offer(inquiry, confirm=False)
+        quote = self.offer(inquiry, provisional=True)
         self.policy(allows=[inquiry.id])
         self.assert_native_wait(inquiry, quote, "unconfirmed_evidence")
 

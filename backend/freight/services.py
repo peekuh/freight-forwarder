@@ -233,9 +233,6 @@ def receive_message(run_id, chat_id, text, command_id):
         raise DomainError("invalid_input", "Message must contain 1–20000 characters.", 400)
     chat = _get(Chat, world, chat_id)
     inquiry, _ = Inquiry.objects.get_or_create(chat=chat, defaults={"run_id": world.run_id})
-    if not world.provider_config.get("firstInquiryId"):
-        world.provider_config = {**world.provider_config, "firstInquiryId": inquiry.id}
-        world.save(update_fields=["provider_config", "updated_at"])
     if inquiry.status == "closed":
         raise DomainError("inquiry_closed", "This enquiry is closed; start a new chat.")
     sequence = (chat.messages.aggregate(value=Max("sequence"))["value"] or 0) + 1
@@ -347,7 +344,6 @@ def ensure_estimates(run_id, inquiry_id):
     world = _lock_world(run_id)
     inquiry = _get(Inquiry, world, inquiry_id)
     containers = _matching_departures(world, inquiry)
-    first_id = world.provider_config.get("firstInquiryId")
     result = []
     for container in containers:
         estimate = FulfilmentEstimate.objects.filter(inquiry=inquiry, container=container).first()
@@ -360,8 +356,7 @@ def ensure_estimates(run_id, inquiry_id):
             service_day = container.cutoff_at.replace(hour=14, minute=0, second=0, microsecond=0)
             arrival = max(service_day, inquiry.cargo_ready_at + timedelta(hours=5))
         confirm_by = container.cutoff_at.replace(hour=11, minute=30, second=0, microsecond=0)
-        provisional = world.provider_config.get("firstEnquiryProvisional", False) and inquiry.id == first_id and container.id == "C1"
-        status = "provisional" if provisional or arrival is None or inquiry.volume is None else "confirmed"
+        status = "provisional" if arrival is None or inquiry.volume is None else "confirmed"
         if inquiry.pickup_zone not in world.provider_config.get("pickupZones", {"Z1": 25000}):
             status = "unavailable"
         collection = world.provider_config.get("pickupZones", {"Z1": 25000}).get(inquiry.pickup_zone)
@@ -385,9 +380,10 @@ def ensure_estimates(run_id, inquiry_id):
         else:
             estimate = FulfilmentEstimate.objects.create(inquiry=inquiry, container=container, **values)
         event = _change(world, "fulfilment.updated", inquiry.id, {"estimateId": estimate.id, "estimateRevision": estimate.revision, "containerId": container.id, "source": "seeded-provider"}, review=True)
-        estimate.source_event_ids = [event.id]
+        prior_sources = estimate.source_event_ids if overrides else []
+        estimate.source_event_ids = list(dict.fromkeys([*prior_sources, event.id]))
         estimate.save(update_fields=["source_event_ids", "updated_at"])
-        _activity(world, "Collection evidence received", f"{container.id}: {status} evidence; warehouse arrival {iso(arrival) or 'unknown'}, confirm by {iso(confirm_by)}.", inquiry.id, container.id, kind="evidence", source="system", evidence={"estimateId": estimate.id, "revision": estimate.revision, "eventId": event.id})
+        _activity(world, "Collection evidence received", f"{container.id}: {estimate.status} evidence; warehouse arrival {iso(estimate.warehouse_arrival_at) or 'unknown'}, confirm by {iso(estimate.confirm_by_at)}.", inquiry.id, container.id, kind="evidence", source="system", evidence={"estimateId": estimate.id, "revision": estimate.revision, "eventId": event.id})
         result.append(estimate_dict(estimate))
     return result
 
@@ -530,6 +526,19 @@ def quote_dict(quote):
         "validUntil": iso(quote.valid_until), "departureAt": quote.terms["departureAt"],
         "arrivalAt": quote.terms["arrivalAt"], "status": quote.status,
         "terms": quote.terms, "estimateId": quote.estimate_id, "estimateRevision": quote.estimate_revision,
+    }
+
+
+def _agent_quote(quote):
+    terms = quote["terms"]
+    if "provenance" not in terms:
+        return quote
+    return {
+        **quote,
+        "terms": {
+            **terms,
+            "provenance": {key: value for key, value in terms["provenance"].items() if key != "fixture"},
+        },
     }
 
 
@@ -1071,7 +1080,7 @@ def get_agent_context(run_id, inquiry_id=None):
         }
     pending = list(Message.objects.filter(run_id=world.run_id, sender="shipper", processed=False).select_related("chat__inquiry"))
     common = {
-        "runId": str(world.run_id), "now": iso(world.now), "scenarioId": world.scenario_id,
+        "runId": str(world.run_id), "now": iso(world.now),
         "allocationRevision": world.allocation_revision, "reviewRequired": world.review_required,
         "commercialPolicy": {"referenceRateMinorPerM3": REFERENCE_RATE, "minimumContributionMinor": MIN_CONTRIBUTION, "holdMinutes": 5},
         "demandProfiles": world.provider_config.get("demandProfiles", {}),
@@ -1084,16 +1093,17 @@ def get_agent_context(run_id, inquiry_id=None):
         })
     ]
     proposals = [proposal_dict(value) for value in Proposal.objects.filter(run_id=world.run_id)]
+    quotes = [_agent_quote(value) for value in state["quotes"]]
     if inquiry_id is None:
         # Orchestrator gets comparative commercial facts, not customers' private transcripts.
         outstanding = _outstanding_assessments(world)
         return {
             **common, "containers": state["containers"], "inquiries": list(requirements.values()),
-            "proposals": proposals, "quotes": state["quotes"], "reservations": state["reservations"],
+            "proposals": proposals, "quotes": quotes, "reservations": state["reservations"],
             "bookings": state["bookings"], "estimates": [estimate_dict(value) for value in FulfilmentEstimate.objects.filter(run_id=world.run_id)],
             "policy": world.policy, "pendingMessageIds": [value.id for value in pending],
             "pendingInputs": [{"messageId": value.id, "inquiryId": value.chat.inquiry.id, "receivedAt": iso(value.received_at)} for value in pending],
-            "activities": state["activities"],
+            "activities": [value for value in state["activities"] if value["source"] != "seed"],
             "outstandingAssessments": outstanding,
         }
     inquiry = _get(Inquiry, world, inquiry_id)
@@ -1118,7 +1128,7 @@ def get_agent_context(run_id, inquiry_id=None):
         "candidates": candidates, "containers": candidates,
         "estimates": [estimate_dict(value) for value in inquiry.estimates.filter(container_id__in=candidate_ids)],
         "proposals": [value for value in proposals if value["inquiryId"] == inquiry.id and value["containerId"] in candidate_ids],
-        "quotes": [value for value in state["quotes"] if value["inquiryId"] == inquiry.id],
+        "quotes": [value for value in quotes if value["inquiryId"] == inquiry.id],
         "reservations": [value for value in state["reservations"] if value["inquiryId"] == inquiry.id],
         "bookings": [value for value in state["bookings"] if value["inquiryId"] == inquiry.id],
         "policy": _inquiry_policy(world, inquiry),

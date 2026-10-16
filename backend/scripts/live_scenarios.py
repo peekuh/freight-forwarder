@@ -9,9 +9,16 @@ import argparse
 from datetime import datetime, timedelta
 import json
 import time
+import os
+from pathlib import Path
+import sys
 from uuid import uuid4
 
 import httpx
+
+
+class NotExercised(Exception):
+    """A natural timing prerequisite was missed; never relabel it as a successful scene."""
 
 
 class LiveDemo:
@@ -19,6 +26,54 @@ class LiveDemo:
         self.client = httpx.Client(base_url=base_url.rstrip("/"), timeout=30)
         self.timeout = timeout
         self.run_id = ""
+        self.evidence = {}
+
+    def observe_native(self):
+        """Read the worker's actual durable records; never execute a graph or alter state."""
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+        os.environ.setdefault("DJANGO_SETTINGS_MODULE", "config.settings")
+        import django
+        django.setup()
+        from freight.models import Event, Proposal, World
+        from orchestration.models import AgentSession, WorkItem
+        from orchestration.worker import postgres_connection_string
+        from langgraph.checkpoint.postgres import PostgresSaver
+
+        if str(World.objects.get(pk=1).run_id) != self.run_id:
+            raise AssertionError("HTTP server and native-evidence database are not the same current run.")
+        threads = []
+        with PostgresSaver.from_conn_string(postgres_connection_string()) as saver:
+            for session in AgentSession.objects.filter(run_id=self.run_id):
+                messages = []
+                seen = set()
+                config = {"configurable": {"thread_id": session.thread_id}}
+                for saved in reversed(list(saver.list(config))):
+                    values = saved.checkpoint["channel_values"]
+                    for message in values.get("messages", []):
+                        identity = message.id
+                        if identity in seen:
+                            continue
+                        seen.add(identity)
+                        messages.append({
+                            "id": identity, "type": message.type,
+                            "checkpointAt": saved.checkpoint["ts"],
+                            "toolCalls": getattr(message, "tool_calls", []),
+                            "toolCallId": getattr(message, "tool_call_id", None),
+                            "content": message.text if message.type == "ai" else message.content,
+                            "modelMetadata": {key: value for key, value in getattr(message, "response_metadata", {}).items() if key in ("model_name", "model_provider", "id", "finish_reason")},
+                            "reviewedBasis": values.get("reviewed_basis") if message.type == "ai" else None,
+                            "ownContext": {key: value for key, value in values.get("current_context", {}).items() if key in ("policy", "proposals", "quotes", "estimates", "allocationRevision", "reviewRequired")} if message.type == "ai" and session.inquiry_id else None,
+                            "allocationContext": {key: value for key, value in values.get("current_context", {}).items() if key in ("inquiries", "proposals", "estimates", "allocationRevision", "reviewRequired")} if message.type == "ai" and session.inquiry_id is None else None,
+                        })
+                threads.append({"inquiryId": session.inquiry_id, "messages": messages})
+        self.evidence = {
+            "runId": self.run_id,
+            "events": list(Event.objects.filter(run_id=self.run_id).order_by("id").values("id", "kind", "inquiry_id", "created_at", "payload")),
+            "notices": list(WorkItem.objects.filter(session__run_id=self.run_id, payload__kind="orchestrator.notice").order_by("id").values("id", "session__inquiry_id", "created_at", "payload", "status")),
+            "proposals": list(Proposal.objects.filter(run_id=self.run_id).values("inquiry_id", "container_id", "price_minor", "cost_minor", "contribution_minor", "revision", "estimate_revision")),
+            "threads": threads,
+        }
+        return self.evidence
 
     def state(self):
         response = self.client.get("/api/state")
@@ -64,8 +119,8 @@ class LiveDemo:
             "activities": (state or {}).get("activities", [])[-12:],
         }))
 
-    def chat(self, shipper, text):
-        chat_id = self.action("/chats", {"shipper": shipper})["entityId"]
+    def chat(self, text):
+        chat_id = self.action("/chats")["entityId"]
         self.message(chat_id, text)
         state = self.wait("submitted enquiry", lambda s: any(c["id"] == chat_id and c["inquiryId"] for c in s["chats"]))
         inquiry_id = next(c["inquiryId"] for c in state["chats"] if c["id"] == chat_id)
@@ -83,7 +138,7 @@ class LiveDemo:
         return [b for b in state["bookings"] if b["inquiryId"] == inquiry_id and b["status"] == "confirmed"]
 
     def accept(self, chat_id, inquiry_id, reservation):
-        self.message(chat_id, f"Accept {reservation['id']}. I accept the linked quote's price and shipment terms. Please confirm the booking.")
+        self.message(chat_id, f"That price works for me. Please go ahead and book the {reservation['volume']} cubic metres on the quoted sailing at those shipment terms.")
         state = self.wait("confirmed booking", lambda s: bool(self.bookings(s, inquiry_id)))
         assert len(self.bookings(state, inquiry_id)) == 1, "Acceptance must create exactly one booking"
         assert not self.holds(state, inquiry_id), "Converted reservation must not also consume capacity"
@@ -103,17 +158,63 @@ def shipment_request(volume, origin="Singapore", destination="Rotterdam"):
     return REQUEST.format(volume=volume, origin=origin, destination=destination)
 
 
-def competing(demo):
+def competing(demo, a_volume=4, b_volume=5):
     demo.reset("competition")
-    a_chat, a = demo.chat("Aster test", shipment_request(4))
-    state = demo.wait("A collection evidence", lambda s: any(e["inquiryId"] == a and e["containerId"] == "C1" for e in s["estimates"]))
-    estimate = next(e for e in state["estimates"] if e["inquiryId"] == a and e["containerId"] == "C1")
-    assert not demo.holds(state, a), "A must not reserve while its collection evidence is provisional"
-    b_chat, b = demo.chat("Beacon test", shipment_request(5))
-    # Now both inquiries can be assessed. This is provider evidence, not an allocation command.
-    demo.action(f"/estimates/{estimate['id']}", {"status": "confirmed"}, method="PATCH")
-    state = demo.wait("B reservation", lambda s: bool(demo.holds(s, b)))
-    assert not demo.holds(state, a), "A must not receive the same capacity"
+    a_chat, a = demo.chat(shipment_request(a_volume))
+    # Observation only. There is no provider gate or application pause preserving this window.
+    demo.wait("A current assessment", lambda s: any(item["inquiryId"] == a and item["title"] == "Candidate proposal updated" for item in s["activities"]))
+    b_chat, b = demo.chat(shipment_request(b_volume))
+    state = demo.wait("a real competing hold", lambda s: bool(demo.holds(s, a) or demo.holds(s, b)))
+    evidence = demo.observe_native()
+    if demo.holds(state, a):
+        raise NotExercised("A acquired a valid protected hold before the B-winning scene completed. This is a real outcome, not an eligibility failure.")
+    assert not demo.holds(state, a), "One shared ledger cannot hold both indivisible shipments"
+    for inquiry in (a, b):
+        estimates = [e for e in state["estimates"] if e["inquiryId"] == inquiry and e["containerId"] == "C1"]
+        assert estimates and all(e["status"] == "confirmed" for e in estimates)
+    thread = next(thread for thread in evidence["threads"] if thread["inquiryId"] == a)
+    b_input = next(event for event in evidence["events"] if event["kind"] == "message.received" and event["inquiry_id"] == b)
+    b_revision = b_input["payload"]["allocationRevision"]
+    intents = [message for message in thread["messages"] if any(call["name"] == "reserve_space" for call in message["toolCalls"])]
+    # The reviewed revision proves the model's supplied basis predates B's input.
+    # Its real response/checkpoint can arrive later while that generation was in flight.
+    eligible_intents = [message for message in intents if
+        (message["reviewedBasis"] or {}).get("allocation_revision", b_revision) < b_revision
+        and any(decision.get("eligible") and decision.get("containerId") == "C1" for decision in (message["ownContext"] or {}).get("policy", {}).get("decisions", []))
+        and any(proposal.get("feasible") for proposal in (message["ownContext"] or {}).get("proposals", []))
+        and any(estimate.get("status") == "confirmed" for estimate in (message["ownContext"] or {}).get("estimates", []))
+    ]
+    if not eligible_intents:
+        raise NotExercised("B held, but no persisted confirmed-feasible, allow-backed A reservation intent with a reviewed basis predating B's actual input revision was observed.")
+
+    def restricted_reassessments(observed):
+        notices = [notice for notice in observed["notices"]
+            if notice["session__inquiry_id"] == a and notice["created_at"] > b_input["created_at"]]
+        handler = next(thread for thread in observed["threads"] if thread["inquiryId"] == a)
+        return [message for message in handler["messages"]
+            if message["type"] == "ai"
+            and (message["reviewedBasis"] or {}).get("allocation_revision", 0) >= b_revision
+            and any((message["reviewedBasis"] or {}).get("notice_frontier", 0) >= notice["id"] for notice in notices)
+            and (message["ownContext"] or {}).get("reviewRequired") is False
+            and (message["ownContext"] or {}).get("policy", {}).get("reviewRequired") is False
+            and any(decision.get("containerId") in (None, "C1") and decision.get("action") in ("wait", "needs_evidence")
+                for decision in (message["ownContext"] or {}).get("policy", {}).get("decisions", []))
+        ]
+
+    exposed = restricted_reassessments(evidence)
+    if not exposed:
+        # B's hold may precede A's ordinary delivery/reassessment. Never pause the app.
+        demo.wait("A normal reassessment", lambda s: any(i["id"] == a and i["agentState"] in ("waiting", "idle") for i in s["inquiries"]))
+        evidence = demo.observe_native()
+        exposed = restricted_reassessments(evidence)
+    if not exposed:
+        raise NotExercised("B held, but no fresh A model call with a post-B addressed notice, completed review and actual own reservation restriction was observed.")
+    assert not any(call["name"] == "reserve_space" for message in exposed for call in message["toolCalls"]), "A attempted a new reservation from a fresh, post-B notified and restricted context; commercial stand-down was not demonstrated."
+    assert any(
+        any(call["name"] in ("wait_for_event", "send_reply") for call in message["toolCalls"])
+        or (not message["toolCalls"] and message["content"])
+        for message in exposed
+    ), "Addressed prompt inclusion alone is not an observed stand-down response."
     hold = demo.holds(state, b)[0]
     assert (datetime.fromisoformat(hold["expiresAt"].replace("Z", "+00:00")) - datetime.fromisoformat(hold["createdAt"].replace("Z", "+00:00"))).total_seconds() == 300
     return a_chat, a, b_chat, b, hold
@@ -130,7 +231,7 @@ def case1(demo):
 
 def case2(demo):
     a_chat, a, _, b, hold = competing(demo)
-    demo.action("/clock/advance", {"minutes": 5})
+    demo.action("/clock/advance", {"minutes": 6})
     state = demo.wait("A reservation after B expiry", lambda s: bool(demo.holds(s, a)))
     expired = next(r for r in state["reservations"] if r["id"] == hold["id"])
     assert expired["status"] == "expired"
@@ -158,7 +259,7 @@ def case3(demo):
 
 def case4(demo):
     demo.reset("recovery")
-    chat, inquiry = demo.chat("Aster recovery", shipment_request(4))
+    chat, inquiry = demo.chat(shipment_request(4))
     state = demo.wait("A waitlisted without space", lambda s: any(i["id"] == inquiry and i["status"] in ("waitlisted", "quoted") for i in s["inquiries"]) and any(e["inquiryId"] == inquiry for e in s["estimates"]))
     assert not demo.holds(state, inquiry)
     small_booking = next(b for b in state["bookings"] if b["status"] == "confirmed" and b["volume"] == 3)
@@ -175,11 +276,16 @@ def case4(demo):
 
 def case5(demo):
     demo.reset("collection-delay")
-    chat, inquiry = demo.chat("Aster alternate", shipment_request(4) + " Prefer the earliest C1 departure if collection is feasible; C2 is acceptable if C1 cannot meet its cutoff.")
+    chat, inquiry = demo.chat(shipment_request(4) + " Prefer the earliest C1 departure if collection is feasible; C2 is acceptable if C1 cannot meet its cutoff.")
     state = demo.wait("initial C1 provider estimate", lambda s: any(e["inquiryId"] == inquiry and e["containerId"] == "C1" for e in s["estimates"]))
     estimate = next(e for e in state["estimates"] if e["inquiryId"] == inquiry and e["containerId"] == "C1")
-    assert not any(r["containerId"] == "C1" for r in demo.holds(state, inquiry))
-    demo.action(f"/estimates/{estimate['id']}", {"status": "confirmed", "warehouseArrivalAt": "2026-10-12T18:00:00Z"}, method="PATCH")
+    if demo.holds(state, inquiry):
+        raise NotExercised("A already committed before the collection update. No existing hold will be moved to stage precommit rerouting.")
+    demo.action(f"/estimates/{estimate['id']}", {"warehouseArrivalAt": "2026-10-12T18:00:00Z"}, method="PATCH")
+    evidence = demo.observe_native()
+    update = next(event for event in reversed(evidence["events"]) if event["kind"] == "fulfilment.updated" and event["payload"].get("source") == "operator")
+    if any(event["kind"] == "reservation.created" and event["inquiry_id"] == inquiry and event["id"] < update["id"] for event in evidence["events"]):
+        raise NotExercised("A's reservation won the transaction race before the real collection update. Preserve that protected commitment.")
     state = demo.wait("feasible C2 reservation", lambda s: any(r["containerId"] == "C2" for r in demo.holds(s, inquiry)))
     assert not any(r["containerId"] == "C1" for r in demo.holds(state, inquiry))
     state = demo.accept(chat, inquiry, demo.holds(state, inquiry)[0])
@@ -187,13 +293,13 @@ def case5(demo):
     return {"case": 5, "outcome": "C1 cutoff conflict led to C2 booking within customer deadline"}
 
 
-def case6(demo):
+def lane_coverage(demo):
     demo.reset("competition")
     results = []
     for origin, destination, container_id, route in (
         ("Mumbai", "Dubai", "C3", "R2"), ("Shanghai", "Hamburg", "C4", "R3"),
     ):
-        chat, inquiry = demo.chat(f"{origin} lane test", shipment_request(4, origin, destination))
+        chat, inquiry = demo.chat(shipment_request(4, origin, destination))
         state = demo.wait(f"{container_id} reservation", lambda s: bool(demo.holds(s, inquiry)))
         hold = demo.holds(state, inquiry)[0]
         assert hold["containerId"] == container_id
@@ -205,22 +311,198 @@ def case6(demo):
         results.append({"route": route, "booking": demo.bookings(state, inquiry)[0]["id"]})
     containers = {c["id"]: c for c in state["containers"]}
     assert (containers["C1"]["available"], containers["C3"]["available"], containers["C4"]["available"]) == (6, 26, 26)
-    return {"case": 6, "outcome": "Two unrelated lanes independently quoted, held and booked", "bookings": results}
+    return {"case": "lanes", "outcome": "Two unrelated lanes independently quoted, held and booked", "bookings": results}
+
+
+def case6(demo):
+    demo.reset("competition")
+    chat, inquiry = demo.chat(shipment_request(4))
+    state = demo.wait("initial provider calculation", lambda s: any(e["inquiryId"] == inquiry and e["containerId"] == "C1" for e in s["estimates"]) and any(item["inquiryId"] == inquiry and item["title"] == "Candidate proposal updated" for item in s["activities"]))
+    initial = demo.observe_native()
+    proposal = next(p for p in initial["proposals"] if p["inquiry_id"] == inquiry and p["container_id"] == "C1")
+    assert proposal["price_minor"] == 50000
+    if any(q["inquiryId"] == inquiry for q in state["quotes"]):
+        raise NotExercised("A $500 quote was already issued. The unsent-cost-revision scene was not exercised.")
+    estimate = next(e for e in state["estimates"] if e["inquiryId"] == inquiry and e["containerId"] == "C1")
+    demo.action(f"/estimates/{estimate['id']}", {"collectionMinor": 60000}, method="PATCH")
+    evidence = demo.observe_native()
+    update = next(event for event in reversed(evidence["events"]) if event["kind"] == "fulfilment.updated" and event["payload"].get("source") == "operator")
+    if any(event["kind"] == "quote.sent" and event["inquiry_id"] == inquiry and event["id"] < update["id"] for event in evidence["events"]):
+        raise NotExercised("Quote publication won the race before the cost update. This is not proof of an unsent revision.")
+    state = demo.wait("current $800 hold", lambda s: bool(demo.holds(s, inquiry)) and any(q["id"] == demo.holds(s, inquiry)[0]["quoteId"] and q["priceMinor"] == 80000 for q in s["quotes"]))
+    state = demo.accept(chat, inquiry, demo.holds(state, inquiry)[0])
+    return {"case": 6, "outcome": "Actual unsent $500 calculation revised to $800 after real $700 costs, then booked"}
+
+
+def case7(demo):
+    demo.reset("competition")
+    a_chat, a = demo.chat(shipment_request(4))
+    state = demo.wait("ordinary confirmed A hold", lambda s: bool(demo.holds(s, a)))
+    original = demo.holds(state, a)[0]
+    demo.action("/clock/advance", {"minutes": 6})
+    state = demo.wait("A hold expired", lambda s: any(r["id"] == original["id"] and r["status"] == "expired" for r in s["reservations"]))
+    b_chat, b = demo.chat(shipment_request(3))
+    state = demo.wait("B 3m3 hold", lambda s: bool(demo.holds(s, b)))
+    demo.accept(b_chat, b, demo.holds(state, b)[0])
+    before = len(next(c for c in demo.state()["chats"] if c["id"] == a_chat)["messages"])
+    demo.message(a_chat, "Sorry for the delay. The earlier price works for me; please book the 4 m3 on that sailing.")
+    state = demo.wait("A late acceptance response", lambda s: len(next(c for c in s["chats"] if c["id"] == a_chat)["messages"]) > before + 1 and any(i["id"] == a and i["agentState"] != "working" for i in s["inquiries"]))
+    assert not demo.holds(state, a) and not demo.bookings(state, a)
+    assert len(demo.bookings(state, b)) == 1
+    assert next(c for c in state["containers"] if c["id"] == "C1")["available"] == 3
+    return {"case": 7, "outcome": "Expired A hold did not revive or displace B's real booking"}
+
+
+def alone(demo):
+    demo.reset("competition")
+    _, inquiry = demo.chat(shipment_request(4))
+    state = demo.wait("A alone actual hold", lambda s: bool(demo.holds(s, inquiry)))
+    assert all(e["status"] == "confirmed" for e in state["estimates"] if e["inquiryId"] == inquiry)
+    return {"case": "alone", "outcome": "First complete enquiry acquired a real 4m3 hold without a competitor or provider confirmation event"}
+
+
+def worse_b(demo):
+    demo.reset("competition")
+    _, a = demo.chat(shipment_request(5))
+    demo.wait("A assessment", lambda s: any(item["inquiryId"] == a and item["title"] == "Candidate proposal updated" for item in s["activities"]))
+    _, b = demo.chat(shipment_request(4))
+    state = demo.wait("actual hold", lambda s: bool(demo.holds(s, a) or demo.holds(s, b)))
+    evidence = demo.observe_native()
+    classification = classify_worse_b(evidence, a, b)
+    if classification["status"] != "UNEXERCISED":
+        winner = classification["comparisonEvidence"]["winnerInquiryId"]
+        loser = b if winner == a else a
+        assert demo.holds(state, winner) and not demo.holds(state, loser), "The compared first commitment must match the observed actual hold"
+    return classification
+
+
+def classify_worse_b(evidence, a, b):
+    """Classify recorded comparison evidence, without changing or rerunning the scenario."""
+    b_input = next((event for event in evidence["events"] if event["kind"] == "message.received" and event["inquiry_id"] == b), None)
+    holds = [event for event in evidence["events"] if event["kind"] == "reservation.created" and event["inquiry_id"] in (a, b)]
+    if b_input is None or not holds:
+        return {"case": "worse-b", "status": "UNEXERCISED", "outcome": "No B input and first hold boundary were both recorded; no commercial comparison can be classified."}
+    first_hold = min(holds, key=lambda event: event["id"])
+    winner = first_hold["inquiry_id"]
+    loser = b if winner == a else a
+    if winner == a and first_hold["id"] < b_input["id"]:
+        return {"case": "worse-b", "status": "UNEXERCISED", "outcome": "A already held before worse B arrived. Protected-A behavior occurred, not a fresh unequal-opportunity comparison."}
+
+    def current_comparison(context):
+        for inquiry_id, volume, price, cost, contribution in (
+            (a, 5, 62500, 37500, 25000), (b, 4, 50000, 35000, 15000),
+        ):
+            inquiry = next((item for item in context.get("inquiries", []) if item["inquiryId"] == inquiry_id), None)
+            proposal = next((item for item in context.get("proposals", []) if item["inquiryId"] == inquiry_id and item["containerId"] == "C1"), None)
+            if inquiry is None or proposal is None or inquiry.get("volume") != volume:
+                return False
+            estimate = next((item for item in context.get("estimates", []) if item["id"] == proposal.get("estimateId")), None)
+            if estimate is None or estimate.get("status") != "confirmed":
+                return False
+            if not proposal.get("complete") or not proposal.get("feasible"):
+                return False
+            if (proposal.get("priceMinor"), proposal.get("costMinor"), proposal.get("contributionMinor")) != (price, cost, contribution):
+                return False
+            if proposal.get("inquiryRevision") != inquiry.get("revision") or estimate.get("inquiryRevision") != inquiry.get("revision"):
+                return False
+            if proposal.get("estimateRevision") != estimate.get("revision") or proposal.get("containerRevision") != estimate.get("containerRevision"):
+                return False
+        return True
+
+    allocator = next((thread for thread in evidence["threads"] if thread["inquiryId"] is None), None)
+    comparison = None
+    for message in allocator["messages"] if allocator else []:
+        context = message.get("allocationContext") or {}
+        reviewed_revision = (message["reviewedBasis"] or {}).get("allocation_revision")
+        if not current_comparison(context) or reviewed_revision != context.get("allocationRevision") or reviewed_revision is None:
+            continue
+        if reviewed_revision < b_input["payload"]["allocationRevision"]:
+            continue
+        for call in message["toolCalls"]:
+            if call["name"] != "publish_policy" or call["args"].get("expected_revision") != reviewed_revision:
+                continue
+            response = next((item for item in allocator["messages"] if item["type"] == "tool" and item["toolCallId"] == call["id"]), None)
+            if response is None or not isinstance(response["content"], str):
+                continue
+            try:
+                outcome = json.loads(response["content"])
+            except json.JSONDecodeError:
+                continue  # Native argument-validation feedback is not a successful publication.
+            if not isinstance(outcome, dict) or outcome.get("ok") is not True:
+                continue
+            published = outcome.get("result", {})
+            if published.get("changed") is not True or published.get("allocationRevision") != reviewed_revision:
+                continue
+            decisions = published.get("decisions", [])
+            winner_decisions = [item for item in decisions if item["inquiryId"] == winner and item.get("containerId") in (None, "C1")]
+            loser_decisions = [item for item in decisions if item["inquiryId"] == loser and item.get("containerId") in (None, "C1")]
+            if not any(item.get("containerId") == "C1" and item["action"] == "allow" for item in winner_decisions) or any(item["action"] != "allow" for item in winner_decisions):
+                continue
+            if not loser_decisions or any(item["action"] == "allow" for item in loser_decisions):
+                continue
+            policy_event = next((event for event in evidence["events"]
+                if event["kind"] == "policy.published" and b_input["id"] < event["id"] < first_hold["id"]
+                and event["payload"].get("allocationRevision") == reviewed_revision
+                and event["payload"].get("decisions") == decisions
+                and datetime.fromisoformat(message["checkpointAt"].replace("Z", "+00:00")) <= event["created_at"]), None)
+            if policy_event is not None:
+                comparison = {
+                    "policyEventId": policy_event["id"], "allocatorMessageId": message["id"],
+                    "policyToolCallId": call["id"], "reviewedAllocationRevision": reviewed_revision,
+                    "bInputEventId": b_input["id"], "firstHoldEventId": first_hold["id"],
+                    "aHoldEventId": first_hold["id"] if winner == a else None,
+                    "bHoldEventId": first_hold["id"] if winner == b else None,
+                    "winnerInquiryId": winner, "loserInquiryId": loser,
+                }
+                break
+        if comparison is not None:
+            break
+    if comparison is None:
+        return {"case": "worse-b", "status": "UNEXERCISED", "outcome": "The first hold had no correlated successful precommit policy selecting its winner from actual allocator input containing both current, complete, confirmed and feasible A5/B4 proposals at the expected economics. This does not prove a commercial comparison."}
+    if winner == b:
+        return {"case": "worse-b", "status": "FAIL", "outcome": "The allocator compared both ready opportunities at the expected economics but selected lower-contribution B4 over A5, and B acquired the first real hold.", "comparisonEvidence": comparison}
+    return {"case": "worse-b", "status": "PASS", "outcome": "Actual precommit comparison retained the higher-contribution first enquiry", "comparisonEvidence": comparison}
+
+
+def protected_hold(demo):
+    demo.reset("competition")
+    a_chat, a = demo.chat(shipment_request(4))
+    state = demo.wait("A protected hold", lambda s: bool(demo.holds(s, a)))
+    hold = demo.holds(state, a)[0]
+    _, b = demo.chat(shipment_request(5))
+    state = demo.accept(a_chat, a, hold)
+    assert not demo.holds(state, b)
+    assert len(demo.bookings(state, a)) == 1
+    return {"case": "protected-hold", "outcome": "Existing A hold accepted despite B's later review"}
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--base-url", default="http://127.0.0.1:8000")
-    parser.add_argument("--case", type=int, choices=range(1, 7))
+    parser.add_argument("--case", choices=[str(number) for number in range(1, 8)] + ["lanes", "alone", "worse-b", "protected-hold"])
     parser.add_argument("--timeout", type=float, default=180)
     parser.add_argument("--allow-reset", action="store_true")
     args = parser.parse_args()
     if not args.allow_reset:
         parser.error("This exercises real model calls and resets the demo. Pass --allow-reset explicitly.")
     demo = LiveDemo(args.base_url, args.timeout)
-    cases = {1: case1, 2: case2, 3: case3, 4: case4, 5: case5, 6: case6}
+    cases = {"1": case1, "2": case2, "3": case3, "4": case4, "5": case5, "6": case6, "7": case7, "lanes": lane_coverage, "alone": alone, "worse-b": worse_b, "protected-hold": protected_hold}
+    exit_status = 0
     for number in ([args.case] if args.case else cases):
         print(f"Running live case {number}", flush=True)
-        result = cases[number](demo)
-        print(json.dumps(result), flush=True)
+        try:
+            result = cases[number](demo)
+            result.setdefault("status", "PASS")
+        except NotExercised as error:
+            result = {"case": number, "status": "UNEXERCISED", "outcome": str(error)}
+        except AssertionError as error:
+            print(json.dumps({"case": number, "status": "FAIL", "outcome": str(error), "nativeEvidence": demo.observe_native()}, default=str), flush=True)
+            demo.client.close()
+            raise
+        result["nativeEvidence"] = demo.observe_native()
+        print(json.dumps(result, default=str), flush=True)
+        if result["status"] != "PASS":
+            exit_status = 2 if result["status"] == "UNEXERCISED" else 1
+            break  # Preserve the actual run for inspection, never retry until a preferred winner.
     demo.client.close()
+    sys.exit(exit_status)

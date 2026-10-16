@@ -70,7 +70,7 @@ These are UI descriptions, not a requirement to add new domain statuses for ever
 
 A quote message includes quote ID, price, scope, volume, proposed schedule, and price validity. It explicitly says “Space is not reserved and remains subject to availability.” Sending a quote has no capacity effect and is allowed while allocation is under review.
 
-A separate successful reservation message includes reservation ID, linked quote, and expiry: “Reservation R-A1 holds 4 m³ against quote Q-A1 until 09:11 UTC. Reply Accept R-A1 before then to book.” Holds default to five minutes from reservation creation, shortened if provider confirmation is required earlier. Accepting an unreserved quote is not a confirmed booking: the system must first obtain capacity or explain why it cannot.
+A successful reservation message includes its ID, linked quote, volume, and actual expiry. It states that space is held and that acceptance before expiry can book it. Natural acceptance clearly referring to the current terms is sufficient; copying an ID is not mandatory. Holds default to five minutes from creation, shortened if provider confirmation is due earlier. Accepting an unreserved quote is not a booking. Capacity must first be reserved, or the agent must explain why it cannot.
 
 Proactive replies appear in the same conversation. Historical quoted terms remain unchanged; the status of a linked reservation or booking is shown separately. No checkout form or additional customer workflow is introduced.
 
@@ -267,7 +267,7 @@ The design handoff must cover these meaningful states without adding features:
 7. A collection update invalidates an unsent C1 recommendation. Progress identifies the conflicting timing and C2 is offered only if current evidence supports it. A rejected or unavailable alternative is an acceptable truthful result.
 8. A request is missing a decisive fact; an event fails; or live state is temporarily unavailable. The UI communicates the actual limitation rather than showing a success state.
 
-Case staging constraint: cases 1–3 require B to arrive before A reserves space, not before A receives a price quote. Pending provider evidence in A's seed can create that window. No fake delay, agent-pause control, or revocation of an existing A reservation is permitted.
+Case timing constraint: cases 1-3 manually introduce ordinary B while genuinely reservable A processes. Complete supported enquiries have confirmed evidence regardless of identity or order. There is no execution pause, hidden delay, or provider gate. If A reserves before relevant B information arrives, preserve A's hold and report that outcome. Arrived notices enter the next actual model snapshot, and stale reserve intent requires fresh model assessment under the transactional guards. Never await a future alert or preselect B.
 
 ## 8. Explicit exclusions
 

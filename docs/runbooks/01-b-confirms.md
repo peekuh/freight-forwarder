@@ -1,6 +1,6 @@
 # Book B after comparing competing enquiries
 
-Give B a temporary hold, then book B through its own chat without promising the same space to A.
+Manually introduce B while genuinely reservable A processes. If B's relevant information reaches the decision boundary first, observe comparison, reassessment, B's real hold, and natural booking. If A holds first, preserve it and report the actual ordering.
 
 ## Starting fixture
 
@@ -30,23 +30,15 @@ Answer each shipper's clarification in its own chat. Supply missing facts from t
 
    > Hi, can you help me send 4 m³ of cartons from Singapore to Rotterdam?
 
-   Wait for the received message and any clarification. Answer with the missing facts above. When appropriate, add this suggested follow-up.
+   Wait for clarification, then supply A's remaining facts and request a brief hold while deciding, with waiting-list consent if space is unavailable. Both A and B receive ordinary confirmed provider evidence when their relevant facts support it. Do not edit status to block A.
 
-   > Could you check the collection and hold space briefly while I decide? If there isn't enough room, keep me on the waiting list.
-
-   This requests a hold, not a booking. In **Dashboard**, select A under **Enquiries** and watch **Evidence & activity**. Wait until A's row shows 4 m³ and its C1 warehouse-arrival evidence is known. Keep the first C1 estimate provisional, then start B while A is unresolved. You do not need to catch a particular moment of model execution. A may already receive a price-only quote; that consumes no space.
-
-4. In **Chats**, click **New chat** while A is still unresolved. Remember this chat's actual shipper label as B. Send this suggested opening with **Send message**.
-
-   > I have 5 m³ of cartons to send from Singapore to Rotterdam. Can you check space for me?
-
-   Answer B's clarifications from the facts table. Request a brief hold while deciding, without accepting a booking. Wait for B's C1 evidence and **Candidate proposal updated** activity in **Dashboard**. B needs concrete requirements and a current proposal before you confirm A's evidence. A sent quote is not a reason to skip B's investigation.
+4. While A is still processing, manually click **New chat** and introduce B through ordinary conversation. Supply B's table facts and request a brief hold without booking. Timing is not guaranteed. If A has already acquired a real hold, preserve it and report that B arrived too late for uncommitted competition. Do not revoke A, pause execution, or fabricate provider uncertainty.
 
 5. Check the commercial comparison as the operator, not through a shipper message. Under **Events** → **Fulfilment estimate**, inspect each new shipper's C1 row. Do not select **Existing shipper 1**. Current default costs are A's $250 collection plus $100 handling, and B's $250 collection plus $125 handling. **Other costs (USD)** is 0 for both. At $125 per m³, the derived totals are A $500 revenue minus $350 costs, or $150 contribution, and B $625 minus $375, or $250 contribution. B has higher total contribution, not merely a higher price. If these facts differ, stop rather than claim this comparison passed.
 
-6. Still in **Fulfilment estimate**, select A's actual C1 row. Change **Estimate status** from **Provisional** to **Confirmed**. Preserve **Warehouse arrival (UTC)** at 12 October 2026, 14:00 UTC and **Confirm by (UTC)** at 12 October 2026, 11:30 UTC. Preserve **Collection (USD)** 250, **Handling (USD)** 100, and **Other costs (USD)** 0. Click **Apply estimate update**. Wait for **Latest server result** to show **Server acknowledged**, then follow the asynchronous reassessment in **Dashboard**. This confirms provider evidence; it does not select a winner. If B already holds space, that hold remains protected.
+6. Observe the allocator's explanation in **Dashboard → Evidence & activity**, then A's updated response and hold state. If B's information reaches the decision boundary first, A must reconsider before creating a hold. If A holds first, preserve it and end this branch with that timing outcome. Exact notice delivery and model-read ordering can be checked in the model trace; a guard rejection alone is not proof of reassessment.
 
-7. In **Dashboard**, wait for B's actual 5 m³ reservation on C1. Select B in **Enquiries** and use **Open chat** to inspect the linked quote and **Capacity reserved** card. Note its **Hold deadline**, normally 09:05 UTC in this unadvanced run. A must have no hold or booking. C1 must read 24 booked, 5 reserved, and 1 available. A's 4 m³ and B's 5 m³ cannot both fit the original 6 m³ headroom. Do not proceed on a quote or allocation explanation alone.
+7. Continue only if B has the real 5 m³ reservation. In **Dashboard**, select B under **Enquiries** and use **Open chat** to inspect its quote and **Capacity reserved** card. Note its **Hold deadline**, normally 09:05 UTC. A must have no hold or booking, and C1 must read 24 booked, 5 reserved, 1 available. Do not wait for B to obtain A's already-held capacity or proceed on a quote alone.
 
 8. In B's chat, inspect the actual quote's volume, price, lane, departure, and warehouse arrival. With B's hold still active, send this suggested acceptance through **Send message**.
 
@@ -56,7 +48,7 @@ Answer each shipper's clarification in its own chat. Supply missing facts from t
 
 ## Ledger checkpoints
 
-All figures are m³ on C1. The guide ends with B booked.
+All figures are m³ on C1. When B wins the uncommitted comparison, the guide ends with B booked.
 
 | Checkpoint | Booked | Reserved | Available |
 | --- | ---: | ---: | ---: |
@@ -66,11 +58,11 @@ All figures are m³ on C1. The guide ends with B booked.
 
 C3 and C4 remain at 0 booked, 0 reserved, and 30 available each. They serve other lanes, not alternatives for this shipment.
 
-## Failure conditions
+## Timing outcomes and failure conditions
 
 - The seeded confirmed chat or starting ledger is missing, or the UI reports disconnected state, an offline worker, or an agent error.
-- A receives a hold before B has enough evidence to compete. Stop and reset; never revoke a valid A hold to force B to win.
-- B has no concrete proposal before you confirm A's provisional estimate, or the actual pricing does not support the stated contribution comparison.
+- A committed before B's relevant information arrived. This is a legitimate protected hold, but the intended uncommitted comparison was not exercised.
+- The actual costs do not support the stated comparison, or a stale guard result is presented as proof of model reassessment.
 - A and B both hold C1 space, capacity becomes negative, or a quote alone changes the ledger.
 - B is declared booked without an actual confirmed booking, or A receives another customer's identity, price, or internal commercial reasoning.
 - Processing stops without the required result. Inspect the actual waiting reason and activity; do not substitute a fixed sleep or invent a reply.

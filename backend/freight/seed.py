@@ -85,7 +85,6 @@ def reset_ledger(world, scenario_id):
     world.allocation_revision += 1
     world.policy = {"decisions": [], "summary": "Historical ledger only; no active enquiry is allocated."}
     world.provider_config = {
-        "firstEnquiryProvisional": scenario_id in ("competition", "collection-delay"),
         "pickupZones": {"Z1": 25000, "Z2": 15000},
         "demandProfiles": {
             route: {

@@ -3,7 +3,7 @@
 import json
 import os
 from decimal import Decimal
-from typing import Any, Literal
+from typing import Any, Literal, TypedDict
 from uuid import NAMESPACE_URL, uuid5
 
 # This demo never exports customer conversations to an unsolicited tracing service.
@@ -17,15 +17,17 @@ from langchain_core.messages import SystemMessage, ToolMessage
 from langchain_core.tools import tool
 from langchain_openai import ChatOpenAI
 from langgraph.graph import END, START, MessagesState, StateGraph
+from langgraph.graph.message import add_messages
 from langgraph.prebuilt import ToolNode, ToolRuntime, tools_condition
 from langgraph.types import Command
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
 from core.errors import DomainError
 from freight import services
+from freight.models import CommandReceipt, Inquiry
 from orchestration import prompts
 from orchestration.models import AgentSession
-from orchestration.runtime import check_run, notify_inquiry
+from orchestration.runtime import addressed_notices, check_run, delivery_message, notice_frontier, notify_inquiry
 
 
 class RequirementsPatch(BaseModel):
@@ -66,12 +68,19 @@ class InquiryNotice(BaseModel):
     instruction: str = Field(min_length=1, description="Actionable guidance for this handler: what changed, which own sources to re-fetch, and what to do before waiting. Do not include other customers' identities, prices, costs, margins or comparative allocation rationale.")
 
 
+class ReviewBasis(TypedDict):
+    allocation_revision: int
+    notice_frontier: int
+
+
 class FreightState(MessagesState):
     work_id: int
     waiting_reason: str
     current_context: dict[str, Any]
     context_revision: int
     customer_message_emitted: bool
+    context_basis: ReviewBasis
+    reviewed_basis: ReviewBasis
 
 
 def after_tools(state: FreightState):
@@ -111,6 +120,19 @@ RESERVATION_WAIT_ERRORS = frozenset({
 })
 
 
+def load_agent_context(session, state):
+    """Facts and the recipient's immutable notice frontier share one World-locked read."""
+    with transaction.atomic():
+        world = services._lock_world(session.run_id)
+        current = services.get_agent_context(run_id=session.run_id, inquiry_id=session.inquiry_id)
+        notices, frontier = addressed_notices(session, state.get("context_basis", {}).get("notice_frontier", 0))
+        basis = {"allocation_revision": world.allocation_revision, "notice_frontier": frontier}
+        return {
+            "current_context": current, "context_revision": world.revision,
+            "context_basis": basis, "messages": [delivery_message(item) for item in notices],
+        }
+
+
 def make_tools(session):
     run_id = session.run_id
     inquiry_id = session.inquiry_id
@@ -145,7 +167,22 @@ def make_tools(session):
             """
             def publish_and_notify():
                 with transaction.atomic():
+                    world = services._lock_world(run_id)
+                    previous = world.policy.get("decisions", [])
                     policy = services.publish_policy(run_id=run_id, expected_revision=expected_revision, decisions=[decision.model_dump(mode="json", exclude_unset=True) for decision in decisions], summary=summary)
+                    recipients = {notice.inquiry_id for notice in notifications}
+                    unheld = set(Inquiry.objects.filter(run_id=run_id, status__in=["open", "quoted", "waitlisted"]).exclude(
+                        reservations__status="active",
+                    ).exclude(bookings__status="confirmed").values_list("id", flat=True))
+                    withdrawn = set()
+                    for prior in previous:
+                        if prior["action"] != "allow" or prior["inquiryId"] not in unheld:
+                            continue
+                        applicable = [entry for entry in policy["decisions"] if entry["inquiryId"] == prior["inquiryId"] and entry.get("containerId") in (None, prior.get("containerId"))]
+                        if not applicable or any(entry["action"] != "allow" for entry in applicable):
+                            withdrawn.add(prior["inquiryId"])
+                    if withdrawn - recipients:
+                        raise DomainError("missing_notifications", "Withdrawing unheld reservation permission requires an addressed operational instruction for each affected enquiry.", status=400)
                     recipients = set()
                     notices = []
                     for notice in notifications:
@@ -210,7 +247,20 @@ def make_tools(session):
         After an earlier expired/released hold, renewal_message_id must cite fresh customer
         interest received after its expiry/release. Never autonomously renew an expired hold.
         """
-        result = domain_call(services.reserve_space, run_id=run_id, inquiry_id=inquiry_id, quote_id=quote_id, command_id=command_id(session, runtime, "reserve"), renewal_message_id=renewal_message_id)
+        with transaction.atomic():
+            world = services._lock_world(run_id)
+            reserve_command = command_id(session, runtime, "reserve")
+            replay = CommandReceipt.objects.filter(run_id=run_id, command_id=reserve_command).exists()
+            if not replay:
+                basis = {"allocation_revision": world.allocation_revision, "notice_frontier": notice_frontier(session)}
+                if runtime.state.get("reviewed_basis") != basis:
+                    return Command(update={
+                        "messages": [ToolMessage(
+                            content=json.dumps({"ok": False, "code": "review_context_changed", "message": "No reservation was attempted. Read fresh own facts and addressed instructions, then reconsider the intended reservation."}),
+                            tool_call_id=runtime.tool_call_id, name="reserve_space",
+                        )],
+                    })
+            result = domain_call(services.reserve_space, run_id=run_id, inquiry_id=inquiry_id, quote_id=quote_id, command_id=reserve_command, renewal_message_id=renewal_message_id)
         if result.get("code") in RESERVATION_WAIT_ERRORS:
             return Command(update={
                 "waiting_reason": f"{result['code']}: {result['message']}",
@@ -263,18 +313,14 @@ def build_graph(session, checkpointer):
     prompt = prompts.ORCHESTRATOR if session.kind == AgentSession.Kind.ORCHESTRATOR else prompts.INQUIRY
 
     def load_context(state: FreightState):
-        # The native state records the facts supplied to reasoning, not another history store.
-        with transaction.atomic():
-            current = services.get_agent_context(run_id=session.run_id, inquiry_id=session.inquiry_id)
-            revision = services.get_world().revision
-        return {"current_context": current, "context_revision": revision}
+        return load_agent_context(session, state)
 
     def reason(state: FreightState):
         check_run(session.run_id)
-        # Native recovery may resume directly at agent after a persisted context node.
-        # Re-read if facts changed while that checkpoint was interrupted or a tool ran.
-        if services.get_world().revision != state.get("context_revision"):
-            state = {**state, **load_context(state)}
+        # Every actual model call gets current notices too: notice insertion need not
+        # change World.revision, and an interrupted context node may be older than it looks.
+        fresh = load_context(state)
+        state = {**state, **fresh, "messages": add_messages(state.get("messages", []), fresh["messages"])}
         facts = SystemMessage(content=(
             "CURRENT AUTHORITATIVE DATABASE FACTS FOR THIS MODEL TURN. These override stale "
             "facts/claims in historical messages. A sent quote is NOT a commitment; only actual "
@@ -284,7 +330,11 @@ def build_graph(session, checkpointer):
         ))
         response = model.invoke([SystemMessage(content=prompt), *state["messages"], facts])
         check_run(session.run_id)
-        return {"messages": [response], "current_context": state["current_context"], "context_revision": state["context_revision"]}
+        return {
+            "messages": [*fresh["messages"], response],
+            "current_context": state["current_context"], "context_revision": state["context_revision"],
+            "context_basis": state["context_basis"], "reviewed_basis": state["context_basis"],
+        }
 
     def project_response(state: FreightState):
         if session.kind != AgentSession.Kind.INQUIRY or state.get("customer_message_emitted"):

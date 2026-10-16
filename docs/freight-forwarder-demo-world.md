@@ -138,6 +138,10 @@ Seed this as a small route-level historical estimate, not a predictive service. 
 6. A quote is not a reservation; a reservation is not a booking; customer acceptance is required for booking. Accepting price alone does not manufacture capacity.
 7. Changed commercial preferences do not override a reservation. Threats to an existing commitment are surfaced as exceptions, not silent repricing, cancellation, or reassignment.
 8. Reconsidering a waiting enquiry requires fresh requirements, readiness, cost, and deadline checks. Quote sending may proceed during allocation review; reservation may not.
+9. In every fixture, equal relevant facts imply equal evidence and pre-commitment eligibility regardless of names, IDs, enquiry creation order, scheduling, or scenario labels. Complete supported enquiries have ordinary confirmed provider evidence. Historical commitments and genuine provider/customer changes remain material facts. No future winner, hidden delay, or actor-specific uncertainty is seeded.
+10. Before each actual model call, supply current own facts and arrived safe addressed notices. Pair that snapshot's allocation revision and own notice frontier with the successful model response. A new reserve checks the paired basis transactionally and reroutes stale intent to fresh model assessment. A real hold committed before later information remains protected. Do not wait for a competitor or alert that does not exist.
+
+See [Fixture integrity](fixture-integrity.md) for the corrected implementation contract and the limits of historical demonstrations.
 
 ## 6. External world boundary
 

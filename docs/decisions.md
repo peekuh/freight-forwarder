@@ -60,6 +60,10 @@ Business handlers persist events with their state changes. A deterministic dispa
 
 Starting scenarios seed existing freight commitments and provider evidence. They do not seed future agent responses or select winners. The operator supplies messages and external changes. Live scenarios require the configured model; missing credentials or worker errors remain visible and never trigger fake responses.
 
+The first-enquiry provisional-provider branch contradicted that principle and is rejected across all four fixtures. Complete supported enquiries receive ordinary confirmed evidence independent of identity or receipt order. The operator manually times B or a real provider event while normal asynchronous work continues. An earlier A commitment is protected, not a staging failure to repair. No pause, hidden delay, new cost-pending profile, or forced customer wait instruction is added. See [Fixture integrity](fixture-integrity.md) for the audit and renewed verification requirements.
+
+Existing WorkItem notices are the addressed alert log. Before every actual model call, supply current own facts and newly arrived safe instructions. Persist the exact allocation revision and own notice frontier with the successful AIMessage as `reviewed_basis`. Under the World lock, new reserve intent checks that basis after receipt replay and before the unchanged domain reservation. Stale intent returns `review_context_changed` through native context/model routing. This considers arrived information, never waits for a future alert, and does not claim that a guard query is model reassessment.
+
 ## Jev removed
 
 Jev was tied to the original hackathon proposal and is not an implementation dependency. Agent interpretation and commercial reasoning remain model-driven; arithmetic, validation, revisions, and commitments remain deterministic.

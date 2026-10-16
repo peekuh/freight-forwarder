@@ -2,16 +2,18 @@
 
 Use the app as several shippers, change outside evidence as the operator, and show how the agent revises its decisions. Each guide below pairs your actions with the visible result to wait for. Suggested messages are examples, not a script the agent must recognize.
 
+These guides use the corrected fixture-integrity contract. The [current verification record](genuine-competition-verification.md) distinguishes exercised behavior, metadata-clean runs and missed timing windows. Earlier [browser observations](demo-runbook-verification.md) used superseded staging. Processing continues without a pause or hidden delay. Manually time B or provider events and report the real result if an earlier quote or hold wins the race. See [Fixture integrity](fixture-integrity.md) for the assessment.
+
 ## Choose a scenario
 
 | Scenario | Guide | Starting scenario in Events | What you demonstrate |
 |---|---|---|---|
-| 1 | [B confirms](runbooks/01-b-confirms.md) | Competing enquiries | A is under investigation when a more valuable B arrives. B gets a hold and books. |
+| 1 | [B confirms](runbooks/01-b-confirms.md) | Competing enquiries | Manually introduce B while genuinely reservable A processes. If B arrives before commitment, observe comparison and reassessment. An earlier A hold stays protected. |
 | 2 | [B does not confirm](runbooks/02-b-expires.md) | Competing enquiries | B's hold expires. The agent returns to A without another A prompt. |
 | 3 | [A needs an earlier answer](runbooks/03-earlier-answer.md) | Competing enquiries | A's new urgency changes the response, but does not revoke B's existing hold. |
 | 4 | [Cancellation frees capacity](runbooks/04-capacity-recovery.md) | Capacity recovery | An external cancellation turns a waiting enquiry into a bookable opportunity. |
 | 5 | [Collection misses cutoff](runbooks/05-collection-delay.md) | Collection delay | New provider evidence rules out C1. The agent checks and uses C2 within the original delivery deadline. |
-| 6 | [Costs change an unsent quote](runbooks/06-cost-revision.md) | Competing enquiries | Firm collection costs invalidate a planned discount before an offer is sent. |
+| 6 | [Costs change an unsent quote](runbooks/06-cost-revision.md) | Competing enquiries | Manually time a real cost update before quotation. If a Quote already exists, report unsent revision unexercised. |
 | 7 | [Acceptance arrives after expiry](runbooks/07-late-acceptance.md) | Competing enquiries | A's old hold cannot override B's subsequent booking or current availability. |
 
 The UI has four starting fixtures, not seven separate scenario buttons. **Booking confirmed** is a historical-ledger fixture. The guides use the other three fixtures to build the seven live situations through real conversations and events.
@@ -60,8 +62,10 @@ After each event, wait for **Latest server result** to show **Server acknowledge
 
 Do not advance time before a required hold exists. Do not count an expired hold as tested if the initial reservation never appeared. Do not fix a stalled scene by manually creating a reservation or telling the agent who should win.
 
+All existing fixtures give complete supported enquiries ordinary confirmed evidence. Do not leave A provisional, add a customer wait instruction, or delay execution to arrange a winner. If A holds before B's information arrives, preserve the hold and report that ordering. The guides' B-held continuations are conditional, not guaranteed outcomes.
+
 Scenario 6 uses the current $100 minimum-contribution policy. Its fixture calculation changes from a potential $500 offer to an $800 offer when total incremental costs rise to $700. This is not the earlier illustrative $200-floor example. The guide requires the original calculation to stay unsent.
 
 If the required result does not appear, inspect the actual waiting reason, event acknowledgement, and errors. Preserve the run rather than describing an outcome the audience cannot see.
 
-See the [browser verification record](demo-runbook-verification.md) for the exercised outcomes and remaining limits.
+The [current verification record](genuine-competition-verification.md) contains the tested outcomes and timing limits. The older [browser record](demo-runbook-verification.md) is historical. Do not treat a conditional B-held continuation or a missing internal-draft observation as an unconditional seven-scenario pass.

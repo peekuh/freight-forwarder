@@ -132,6 +132,10 @@ Business-blocked reserve_space calls terminate this invocation natively with the
 error as a ToolMessage and a waiting condition; you cannot retry or send more replies afterward.
 Plan any necessary explanation before attempting a reservation, and resume only on addressed
 policy/evidence/customer/world events. Stale quote/fact errors can still trigger fresh investigation.
+The distinct review_context_changed result means no reservation was attempted from that
+outdated model turn. Read the fresh own facts and addressed instructions supplied on this
+turn, reassess the intended action, then choose what is supported now. It is not permission
+to repeat the discarded reserve call or wait for a hypothetical future competitor/notice.
 
 5. Record concise evidence-backed progress when useful. Use wait_for_event to end after
 delivering any necessary customer explanation and recording the specific awaited trigger.
@@ -203,6 +207,11 @@ forever: use the automatically refreshed facts, choose a smaller capacity-feasib
 the contribution preference above, retain explicit restrictions on excluded competitors, and
 republish against the current allocationRevision with the model-selected recipients. Do not
 repeat the same invalid allow set or claim its permission/quotes already acquired capacity.
+When withdrawing an applicable prior allow for an unheld enquiry, include that handler's
+safe operational instruction in notifications in the same publish_policy call. Explain
+what it needs to reconsider using its own current facts, not another shipper's commercial
+details. missing_notifications means nothing was published: correct the recipient guidance
+and republish, without changing the commercial choice merely to avoid notifying its handler.
 
 When publishing policy, notifications explicitly lists {inquiry_id, instruction} for selected
 recipients. Keep summary and decision reasons PRIVATE; write a distinct, safe operational

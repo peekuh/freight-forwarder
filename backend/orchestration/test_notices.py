@@ -11,9 +11,8 @@ from freight.models import Booking, Proposal, Quote, Reservation
 from freight.tests import DomainHelpers, command_id
 from orchestration.graphs import FreightState, make_tools
 from orchestration.models import WorkItem
-from orchestration.runtime import notify_inquiry, session_for
+from orchestration.runtime import model_delivery, notify_inquiry, session_for
 from orchestration.test_support import execute_tool_with_connection_cleanup
-from orchestration.worker import model_delivery
 
 
 class OperationalNoticeTests(DomainHelpers, TransactionTestCase):
@@ -31,7 +30,7 @@ class OperationalNoticeTests(DomainHelpers, TransactionTestCase):
 
     def test_confirmation_task_reaches_handler_without_private_rationale_and_can_refresh_while_waiting(self):
         inquiry, _ = self.customer()
-        old_quote = self.offer(inquiry, confirm=False)
+        old_quote = self.offer(inquiry, provisional=True)
         estimate = inquiry.estimates.get(container_id="C1")
         old_revision = estimate.revision
         services.update_estimate(self.run, estimate.id, command_id(), {"status": "confirmed"})

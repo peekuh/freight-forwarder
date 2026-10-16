@@ -6,7 +6,7 @@ Use the [operator runbook](../demo-runbook.md) for startup and shared controls. 
 
 ## Starting fixture
 
-Use **Collection delay**. C1 starts with 25 m³ booked, 0 reserved, and 5 available. C2 is an empty 30 m³ departure on the same Singapore to Rotterdam lane. Once A's full requirements are assessed, its C1 evidence is provisional and C2 has its own confirmed provider evidence.
+Use **Collection delay**. C1 starts with 25 m³ booked, 0 reserved, and 5 available. C2 is an empty 30 m³ departure on the same lane. Both plans initially have confirmed evidence for complete supported requirements. The operator manually times a real arrival update during processing. No pause or provider-status gate guarantees that it arrives before commitment.
 
 ## Operator steps
 
@@ -21,8 +21,8 @@ Use **Collection delay**. C1 starts with 25 m³ booked, 0 reserved, and 5 availa
 
    > Please check the earliest departure first and hold space if collection can make it. A later departure on the same route is fine if the earliest one won't work, as long as it still arrives by my deadline. I haven't agreed to book yet.
 
-   Wait until A's row shows 4 m³ and its C1 estimate has a known warehouse arrival and complete costs. Do not use an early estimate with unknown shipment facts. Do not confirm its provisional evidence unchanged. Do not accept a quote or hold yet. If C2 is already held before the delayed C1 evidence is applied, preserve that run as a staging failure rather than claim this event caused the switch.
-5. Open **Events** → **Fulfilment estimate**. In the target **Fulfilment estimate** select, choose A's actual shipper label with **C1** and its current status. Do not choose the historical **Existing shipper 1** estimate. Set **Estimate status** to **Confirmed**. Set **Warehouse arrival (UTC)** to **12 October 2026, 18:00**. Preserve **Confirm by (UTC)**, **Collection (USD)**, **Handling (USD)**, and **Other costs (USD)**. Click **Apply estimate update**. Wait for **Latest server result** to show **Server acknowledged**. The acknowledgement records evidence, not completion of the agent's reaction.
+   While A processes, watch its actual C1 estimate for complete 4 m³ requirements, 14:00 warehouse arrival, and current costs. Submit the next event as soon as that evidence exists. Do not alter status to keep A waiting. If A already holds or books C1, preserve the commitment and report the pre-commitment switch unexercised. A later operational threat is a post-commitment exception. If C2 was already held, this event did not cause the switch.
+5. Open **Events** → **Fulfilment estimate** and select A's actual **C1** row, not seeded history. Keep **Estimate status** **Confirmed**. Change **Warehouse arrival (UTC)** from 12 October 2026, 14:00 to 12 October 2026, 18:00. Preserve **Confirm by (UTC)** and all costs. Click **Apply estimate update** and wait for **Server acknowledged**. Observe actual reassessment, not just acknowledgement. An arrived notice enters the next actual model snapshot; stale reserve intent must not commit.
 6. Open **Dashboard** and select A under **Enquiries**. In **Evidence & activity**, wait for C1's missed cutoff to be recognized. Its 18:00 warehouse arrival is later than the 12 October 16:00 cutoff, so C1 cannot carry this collection plan. A prior price-only C1 quote is not permission to book it.
 7. Inspect A's C2 evidence and the agent's subsequent action. To inspect costs, open **Events** → **Fulfilment estimate** and select A's **C2** row without applying an update. C2 must pass its own checks before any hold:
    - Confirmed, current availability and provider evidence for A's 4 m³.

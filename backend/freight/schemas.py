@@ -182,7 +182,7 @@ class WorldSnapshot(Schema):
     revision: int
     allocationRevision: int
     reviewRequired: bool
-    scenarioId: str
+    scenarioId: Literal["competition", "recovery", "booked", "collection-delay"]
     now: str
     agentStatus: AgentStatus
     chats: list[ChatOut]
