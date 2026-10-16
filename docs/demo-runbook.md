@@ -1,68 +1,67 @@
-# Operator runbook
+# Run the freight-forwarder demo
 
-Open http://127.0.0.1:5467/ after `make dev`. The API and agent worker must both be running. The model may take several seconds; use the Dashboard's actual progress, not a fixed pause. Business time advances only through Events.
+Use the app as several shippers, change outside evidence as the operator, and show how the agent revises its decisions. Each guide below pairs your actions with the visible result to wait for. Suggested messages are examples, not a script the agent must recognize.
 
-A and B below mean the first and second new chats you create, not fixed shipper labels. Historical seeded shippers remain visible. Use the actual reservation ID shown in your chat when accepting, not an example ID from a planning document.
+## Choose a scenario
 
-## Requests to paste
+| Scenario | Guide | Starting scenario in Events | What you demonstrate |
+|---|---|---|---|
+| 1 | [B confirms](runbooks/01-b-confirms.md) | Competing enquiries | A is under investigation when a more valuable B arrives. B gets a hold and books. |
+| 2 | [B does not confirm](runbooks/02-b-expires.md) | Competing enquiries | B's hold expires. The agent returns to A without another A prompt. |
+| 3 | [A needs an earlier answer](runbooks/03-earlier-answer.md) | Competing enquiries | A's new urgency changes the response, but does not revoke B's existing hold. |
+| 4 | [Cancellation frees capacity](runbooks/04-capacity-recovery.md) | Capacity recovery | An external cancellation turns a waiting enquiry into a bookable opportunity. |
+| 5 | [Collection misses cutoff](runbooks/05-collection-delay.md) | Collection delay | New provider evidence rules out C1. The agent checks and uses C2 within the original delivery deadline. |
+| 6 | [Costs change an unsent quote](runbooks/06-cost-revision.md) | Competing enquiries | Firm collection costs invalidate a planned discount before an offer is sent. |
+| 7 | [Acceptance arrives after expiry](runbooks/07-late-acceptance.md) | Competing enquiries | A's old hold cannot override B's subsequent booking or current availability. |
 
-A:
+The UI has four starting fixtures, not seven separate scenario buttons. **Booking confirmed** is a historical-ledger fixture. The guides use the other three fixtures to build the seven live situations through real conversations and events.
 
-> Please quote and reserve 4 m3 of standard dry cartons from Singapore to Rotterdam, pickup zone Z1. Cargo is ready 12 October 2026 at 09:00 UTC and must arrive by 20 October 2026 at 18:00 UTC. If there is no space, keep me on the waiting list. I will separately accept the reservation before booking.
+## Start the app
 
-For B, use the same request with **5 m3** instead of 4 m3.
+Open http://localhost:5467. If the app is not running, start the API, agent worker, and UI together:
 
-A price quote alone does not reserve space. Wait for a separate reservation confirmation and its deadline. Reply `Accept <actual reservation ID>` to turn that hold into a booking. No extra quote acceptance is required merely to receive a temporary hold.
+```sh
+	cd /home/peek/Desktop/freight-forwarder
+	make dev
+```
 
-Those endpoints are example fixture data, not application defaults. The same enquiry flow works with other stored lanes. For example, replace the endpoints with Mumbai→Dubai or Shanghai→Hamburg to use the unrelated seeded departures. The agent cannot offer an unavailable pair; alternatives require customer agreement, not silent rerouting.
+Do not start duplicate processes if those ports are already in use. Check that the UI says **Agent worker online**, not **Model not configured**, **Agent worker offline**, or **Agent error**.
 
-## Cases 1–3: competing enquiries
+## Use the same opening flow each time
 
-1. On Events, select **Competing enquiries** and confirm **Reset demo**. The clock starts at 09:00 UTC, with 24 m³ booked and 6 m³ free.
-2. Create A's chat and paste the 4 m³ request. Its first collection estimate is deliberately provisional; A cannot reserve against unconfirmed provider evidence.
-3. Create B's chat and paste the 5 m³ request. Do not wait for A to finish before sending B.
-4. On Events → **Fulfilment estimate**, select A's C1 estimate and change its status to **Confirmed**. Preserve the supplied times and costs. This is a provider update, not a command choosing a winner.
-5. Observe the real comparison and B's separate five-minute reservation. A may still receive a non-reserving quote.
+1. Open **Events**. Under **Starting scenario**, choose the fixture named in the guide. Click **Reset demo** and confirm **Reset demo** in the dialog. This replaces the shared run, including its chats, ledger changes, and simulation time. Wait for **Server acknowledged** and the clock at **12 Oct 2026, 09:00 UTC**.
+2. Open **Chats**. Select **Existing shipper 1** under **Conversations**. It already has **Seeded history** and a **Booking confirmed** state. This is the existing freight commitment, not A. Capacity recovery also has **Existing shipper 2**.
+3. Click **New chat** for A. Remember its actual autogenerated shipper label. A and B in the guides are roles, not literal labels that the app assigns.
+4. Start naturally. For example, ask, "Hi, can you help me send some cartons from Singapore to Rotterdam?" Use **Send message**. The agent asks for missing facts. Answer in the same conversation using the guide's volume, pickup zone, readiness, and delivery deadline. No intake form or exact message format is needed.
+5. If the guide includes B, click **New chat** when instructed and start a second enquiry. Switch between the chats using **Conversations**, or **Choose chat** on a narrow screen. You do not need another browser window. A stays active while you work as B.
+6. Use **Dashboard** to show the result. Under **Enquiries**, select the relevant shipper. **Current facts** and **Evidence & activity** show what changed and why the agent is waiting or acting. **Open chat** returns to that shipper. Under **Container capacity**, show the actual **Booked**, **Reserved**, and **Available** volumes.
 
-### Case 1: B confirms
+The sample lanes are fixture data, not assumed customer requirements. For these guides, supply Singapore and Rotterdam explicitly. Other stored lanes remain available, but are not silent alternatives for these shipments.
 
-Accept the reservation in B's chat before its displayed expiry. B becomes booked; A does not get the same capacity.
+## Keep the commercial states clear
 
-### Case 2: B does not confirm
+- A quote gives price and service terms. It does not hold capacity.
+- A separate reservation holds space until the displayed **Hold deadline**. It does not book the shipment.
+- A booking requires the shipper's acceptance and a real **Booking confirmed** result. "That works, please go ahead and book it" is enough when it clearly refers to the current offer. You do not have to copy a reservation ID into the message.
 
-Do not accept B's hold. Advance the manual clock by five minutes. B's hold expires; the agent reconsiders A. Wait for A's actual reservation and then accept it. Expiry alone never books A.
+Wait for the visible record, not just acknowledgement of your message. The agent's exact wording can vary.
 
-### Case 3: A asks for an earlier answer
+## Trigger outside events as the operator
 
-While B's hold is active, send A:
+Use **Events**, not shipper messages, to change provider evidence or existing commitments.
 
-> I need a firm capacity answer by 12 October 2026 at 09:02 UTC, otherwise I cannot use this departure. Is space actually held for me?
+- **Fulfilment estimate** changes collection status, arrival, confirmation deadline, and costs. Select the new shipper's actual C1 or C2 row, not **Existing shipper 1**. An estimate may appear before clarification finishes. Before editing it, check that the shipment volume, warehouse arrival, and costs match the completed request. Preserve every field that the guide does not change. Money fields take USD, not cents. Date fields take UTC.
+- **Cancel booking** releases an existing confirmed shipment. In scenario 4, select the historical 3 m³ booking, not the 25 m³ booking.
+- **Advance time** moves the manual business clock. Enter the guide's value in **Advance by (minutes)**, then click **Advance manual time**. Default holds last five simulated minutes. Six minutes crosses their expiry without racing an exact boundary. Wall-clock waiting does not expire a hold.
 
-Observe the recorded deadline and the reply. B's existing expiry must not shorten. Advancing two minutes must not give A B's held space. The system can give an honest negative answer; it must not double-promise capacity to make the demonstration look successful.
+After each event, wait for **Latest server result** to show **Server acknowledged**. Then observe the agent's reaction in the chat or Dashboard. A successful event submission does not mean the agent has already finished reconsidering it.
 
-## Case 4: capacity recovery
+## Keep the demonstration honest
 
-1. Reset to **Capacity recovery**. C1 has historical bookings of 25 and 3 m³, leaving 2 m³ free.
-2. Create A and paste the 4 m³ request. Observe the quote/waiting state with no hold.
-3. On Events → **Cancel booking**, choose the historical **3 m³** booking, not the 25 m³ booking, and confirm cancellation.
-4. Without sending another A request, observe the re-evaluation and separate 4 m³ reservation. The ledger becomes 25 booked, 4 reserved, 1 available.
-5. Accept A's actual reservation in chat. The ledger becomes 29 booked, 0 reserved, 1 available.
-6. Advance six minutes. The completed booking remains; its former hold expiry cannot free the space again.
+Do not advance time before a required hold exists. Do not count an expired hold as tested if the initial reservation never appeared. Do not fix a stalled scene by manually creating a reservation or telling the agent who should win.
 
-## Case 5: collection delay
+Scenario 6 uses the current $100 minimum-contribution policy. Its fixture calculation changes from a potential $500 offer to an $800 offer when total incremental costs rise to $700. This is not the earlier illustrative $200-floor example. The guide requires the original calculation to stay unsent.
 
-1. Reset to **Collection delay**. Both C1 and C2 are available to investigate.
-2. Paste A's request and append: “Prefer the earliest C1 departure if collection is feasible; C2 is acceptable if C1 cannot meet its cutoff.”
-3. Once A's C1 estimate appears, use Events → **Fulfilment estimate** to set its status to **Confirmed** and its warehouse arrival to **12 October 2026, 18:00 UTC**. C1's cutoff is 16:00, so that collection plan cannot use C1.
-4. Observe the agent evaluate C2 using C2's own timing and costs. It may quote C2 without a hold; only the subsequent reservation commits temporary capacity.
-5. Accept the actual C2 reservation. The booking must be on C2 and meet the original customer delivery deadline.
+If the required result does not appear, inspect the actual waiting reason, event acknowledgement, and errors. Preserve the run rather than describing an outcome the audience cannot see.
 
-## Useful checks during the demo
-
-- Switch chats while agents work; unsent drafts remain independent.
-- Missing readiness or delivery information should produce a clarification, not invented facts.
-- Missing origin/destination should produce a neutral clarification, not select a lane. A greeting supplies no shipment requirements.
-- Asking for an unavailable pair preserves that request and returns a truthful no-matching-departure explanation; the finite current inventory can be described without pretending it serves the requested lane.
-- Watch **Booked / Reserved / Available**, not merely whether a quote appeared.
-- Reset is global and discards the current run. It restores starting facts, not a replay of customer or agent messages.
-- External controls change evidence. They never directly select a winner or type a replacement available-capacity total.
+See the [browser verification record](demo-runbook-verification.md) for the exercised outcomes and remaining limits.

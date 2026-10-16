@@ -47,47 +47,67 @@ uv run python manage.py run_agents
 npm run dev -- --port 5467 --strictPort
 ```
 
-### Optional Neatlogs tracing
+### Local Arize Phoenix tracing
 
-Set `NEATLOGS_API_KEY` in the ignored project-root `.env`, then restart the agent worker
-(or restart `make dev`). An empty key disables tracing. `NEATLOGS_ENDPOINT` defaults
-to `https://ingest.neatlogs.com`; EU projects use `https://eu.ingest.neatlogs.com`.
-
-The worker attaches the native [Neatlogs LangGraph callback handler](https://docs.neatlogs.com/integrations/langchain)
-at graph invocation, capturing nodes, model calls, tool inputs/results, and errors
-under the `freight-forwarder` workflow. Turns share the existing checkpoint thread ID
-as their Neatlogs session ID; resets produce new session IDs. Tracing exports agent
-inputs and outputs to Neatlogs, including customer messages and internal allocation
-context. It does not change freight state, agent routing, or checkpoint storage.
-Worker shutdown drains active graph invocations before flushing telemetry.
-
-To check ingestion independently of a freight scenario, run from `backend/`:
+Docker Engine and Docker Compose are required to run the local collector:
 
 ```sh
-uv run python -m neatlogs doctor --local --json
-uv run python -c 'from dotenv import load_dotenv; import runpy, sys; load_dotenv("../.env"); sys.argv = ["neatlogs", "doctor", "--probe", "--json"]; runpy.run_module("neatlogs", run_name="__main__")'
+make phoenix-up
 ```
 
-The authenticated probe checks finalized readback of its own diagnostic trace; it
-does not prove a complete freight-agent workflow.
+Open **http://localhost:6006**. Phoenix and its OTLP HTTP collector share port
+6006; the gRPC collector is on 4317. Both bind only to localhost. Phoenix stores
+traces in a persistent Docker volume under `/mnt/data` and disables Phoenix's own
+telemetry. `make phoenix-down` stops the server but preserves trace data; do not
+run `docker compose -f compose.phoenix.yml down --volumes` unless discarding it.
 
-### Neatlogs MCP for OMP
+Set `PHOENIX_COLLECTOR_ENDPOINT` in the ignored root `.env` to
+`http://127.0.0.1:6006/v1/traces` to enable tracing. Leave it empty (the
+default) to disable export. Restart the agent worker or `make dev` after changing
+the setting; the worker reads it at startup.
 
-The project-scoped `.omp/mcp.json` connects to the hosted
-[Neatlogs MCP server](https://docs.neatlogs.com/integrations/mcp). Its authorization
-header reads `NEATLOGS_API_KEY` from the ignored root `.env` using the backend's
-`uv` environment; no credential is embedded in the MCP config. Launch OMP from
-this project root after `make setup`.
+The worker instruments LangChain/LangGraph using Arize's maintained OpenInference
+LangChain instrumentor and exports OTLP spans to Phoenix. Each inquiry and
+orchestrator turn is grouped by the existing run-scoped agent-session ID; spans
+include model calls, graph/runnable activity and session metadata. Phoenix is
+local; OpenAI still receives the model requests.
 
-In OMP, run `/mcp reload`, then `/mcp list` or `/mcp test neatlogs`. The connection
-provides trace search/context, detections, analytics, and triage tools, including
-tools that can modify Neatlogs data. It is not a read-only connection. For an EU
-project, change the MCP URL to `https://eu.ingest.neatlogs.com/mcp` as well as
-the SDK endpoint.
+Traces contain customer messages, model prompts/responses, tool inputs/results,
+and internal allocation context. This is sensitive application data; keep the
+collector local and do not expose its ports publicly. Tracing is best-effort if
+Phoenix is stopped; start it before `make dev` to retain traces.
+
+```sh
+make phoenix-status
+make phoenix-logs
+make phoenix-down  # Stop Phoenix; keep its trace database.
+make phoenix-up
+```
+
+### Phoenix MCP
+
+Phoenix MCP is optional. OMP's project `.omp/mcp.json` is local configuration
+and is not committed. Merge this server entry into that file to enable it:
+
+```json
+{
+  "mcpServers": {
+    "phoenix": {
+      "type": "http",
+      "url": "http://127.0.0.1:6006/mcp"
+    }
+  }
+}
+```
+
+Start Phoenix, then run `/mcp reload` in OMP and verify with `/mcp list` or
+`/mcp test phoenix`. The unauthenticated endpoint exposes Phoenix operations;
+keep it bound to localhost. Phoenix MCP tools can read and modify local trace
+data, so treat trace content and results as sensitive and untrusted.
 
 ## Operate the demo
 
-Use the [operator runbook](docs/demo-runbook.md) for copy-paste requests and exact UI steps for all five scenarios.
+Use the [operator runbook](docs/demo-runbook.md) for copy-paste requests and exact UI steps for all seven scenarios.
 
 For the full architecture story, open the [11-slide implementation walkthrough](docs/implementation-walkthrough.html) or its [PDF version](docs/implementation-walkthrough.pdf). It explains the records, agents, tools, shared-state communication, and a worked enquiry without a tech-stack deep dive.
 

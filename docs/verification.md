@@ -61,7 +61,6 @@ This browser run also exposed and corrected auto-generated chat labels being reu
 
 - The user's actual `hello` message (`2b48528c-91a6-4ed3-9831-66fb4a385b98`) had failed before this fix. The corrected worker resumed the failed native checkpoint without resetting any conversations. The message became processed, the session returned to waiting without error, and it replied asking for shipment details. Volume, readiness, delivery/response deadlines, and budget remained unknown.
 - Real greeting smoke: a separate enquiry received a clarification with no quote or hold. A later 2 m³ shipment message in the same conversation produced a real price-only quote, with no reservation.
-- Neatlogs confirmed related pre-fix validation errors in trace `80125a439e846c9e2e3ffff3f3aa6837`; corrected greeting trace `409ccf0f2fe803e54267443a608889b8` and shipment-follow-up trace `056b3869f7620d2a41a69c9debaa04f9` both report success with zero errored spans. Selective trace context/projection routes were temporarily unavailable; ordinary search and full trace retrieval worked.
 - The full regression suite now passes **56 tests**, including native invalid-argument recovery, empty patches preserving existing facts, and partial amendments changing only supplied fields. No invalid argument is converted to a fabricated requirement or swallowed as a successful update.
 
 
@@ -93,7 +92,6 @@ A separate settled-handler check waited for all preceding work to finish before 
 
 - Enquiry session: `b7f40828-ee9d-4e6e-91ca-4337a068850a:inquiry:cce5ad9f-bf2e-495f-a59a-5ec19119e2fa`.
 - Orchestrator session: `b7f40828-ee9d-4e6e-91ca-4337a068850a:orchestrator:global`.
-- Neatlogs search independently returned enquiry trace `9ca3f2b4419ca628d51157d96e72e1bf` from this run, marked successful with zero errored spans. Ordinary search works; selective projection/context remains disabled by the server rollout.
 
 ## Boundaries
 
