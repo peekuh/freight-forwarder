@@ -64,6 +64,7 @@
 .chats-page button:focus-visible,
 .chats-page textarea:focus-visible,
 .chats-waiting summary:focus-visible,
+.chats-original-message summary:focus-visible,
 .chats-transcript:focus-visible {
   outline: 2px solid var(--teal, #235953);
   outline-offset: 3px;
@@ -376,9 +377,22 @@
 }
 
 .chats-offer {
-  margin-top: 16px;
-  padding-top: 15px;
-  border-top: 1px solid var(--border, #d8ded7);
+  margin: 0;
+}
+
+.chats-original-message {
+  margin-top: 14px;
+  font-size: 0.75rem;
+}
+
+.chats-original-message summary {
+  width: fit-content;
+  color: var(--muted, #5c6864);
+  cursor: pointer;
+}
+
+.chats-original-message[open] summary {
+  margin-bottom: 9px;
 }
 
 .chats-offer-heading {
