@@ -19,6 +19,7 @@ from orchestration.models import AgentSession, WorkItem
 from orchestration.runtime import (
     check_run, claim_work, dispatch_events, finish_work, heartbeat, recover_work, session_for,
 )
+from orchestration.telemetry import shutdown_tracing, trace_session
 
 # A single dispatcher owns recovery. Enquiry model invocations still run concurrently.
 WORKER_LOCK = 744613208
@@ -37,13 +38,11 @@ def postgres_connection_string():
 
 def safe_error(error):
     text = f"{type(error).__name__}: {error}"
+    if settings.OPENAI_BASE_URL:
+        text = text.replace(settings.OPENAI_BASE_URL, "[provider endpoint]")
     for secret in [getattr(settings, "OPENAI_API_KEY", ""), settings.DATABASES["default"].get("PASSWORD", "")]:
         if secret:
             text = text.replace(str(secret), "[redacted]")
-    # A provider URL might contain credentials; never emit its literal value.
-    base_url = getattr(settings, "OPENAI_BASE_URL", None)
-    if base_url:
-        text = text.replace(base_url, "[provider endpoint]")
     return text[:1800]
 
 
@@ -79,13 +78,13 @@ def execute_work(item, connection_string):
     try:
         check_run(session.run_id)
         progress(session, "Agent started", f"{session.kind} is processing durable work {item.id}.")
-        with PostgresSaver.from_conn_string(connection_string) as checkpointer:
+        with trace_session(session), PostgresSaver.from_conn_string(connection_string) as checkpointer:
             # The session lock survives dispatcher-connection loss; another recovery owner
             # cannot invoke this same native thread while its previous invocation still runs.
             checkpointer.conn.execute("SELECT pg_advisory_lock(hashtextextended(%s, 0))", (session.thread_id,))
             check_run(session.run_id)
             graph = build_graph(session, checkpointer)
-            config = {"configurable": {"thread_id": session.thread_id}, "recursion_limit": 64, "callbacks": []}
+            config = {"configurable": {"thread_id": session.thread_id}, "recursion_limit": 64}
             checkpoint = checkpointer.get_tuple(config)
             # Only the native engine knows whether input/pending writes still need a step.
             # A live StateSnapshot.next may be empty before its successor has been scheduled.
@@ -166,5 +165,8 @@ def run_worker(stop: StopEvent, max_concurrency: int, retry_errors=False):
                         futures.add(executor.submit(execute_work, item, connection_string))
                     stop.wait(0.5)
         finally:
-            AgentSession.objects.filter(run_id=run_id, kind="orchestrator").update(heartbeat_at=None)
-            progress(session, "Agent worker offline", "The durable inbox is retained; restart run_agents to resume queued work.")
+            try:
+                AgentSession.objects.filter(run_id=run_id, kind="orchestrator").update(heartbeat_at=None)
+                progress(session, "Agent worker offline", "The durable inbox is retained; restart run_agents to resume queued work.")
+            finally:
+                shutdown_tracing()

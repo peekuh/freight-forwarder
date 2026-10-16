@@ -1,4 +1,4 @@
-.PHONY: setup dev test build
+.PHONY: setup dev test build phoenix-up phoenix-down phoenix-logs phoenix-status
 
 setup:
 	cd backend && uv sync
@@ -14,3 +14,15 @@ test:
 
 build:
 	cd frontend && npm run build
+
+phoenix-up:
+	docker compose -f compose.phoenix.yml up -d --wait --wait-timeout 180
+
+phoenix-down:
+	docker compose -f compose.phoenix.yml down
+
+phoenix-logs:
+	docker compose -f compose.phoenix.yml logs --tail 100 -f phoenix
+
+phoenix-status:
+	docker compose -f compose.phoenix.yml ps

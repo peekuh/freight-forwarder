@@ -7,7 +7,7 @@ operation and its successor, solely to test LangGraph/inbox recovery rather than
 from unittest.mock import patch
 from uuid import uuid4
 
-from django.test import TransactionTestCase
+from django.test import TransactionTestCase, override_settings
 from django.utils import timezone
 from langchain_core.messages import AIMessage, HumanMessage
 from langgraph.checkpoint.postgres import PostgresSaver
@@ -56,6 +56,7 @@ def delivery_fixture_graph(session, saver, interrupt_before=None):
     return builder.compile(checkpointer=saver, interrupt_before=interrupt_before)
 
 
+@override_settings(PHOENIX_COLLECTOR_ENDPOINT="")
 class NativeCheckpointRecoveryTests(TransactionTestCase):
     def setUp(self):
         self.world = World.objects.create(now=timezone.now(), scenario_id="competition")
