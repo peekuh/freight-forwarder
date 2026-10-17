@@ -51,6 +51,7 @@ The only frontend-owned state is navigation, selection, drafts, form inputs and 
 - Primary chat/event actions have 160ms pointer-press feedback. Navigation, enquiry selection and keyboard focus are not animated.
 - `prefers-reduced-motion` disables the added message motion, cycling dots and press transforms; all text and controls remain available.
 - The full waiting reason stays in a native keyboard-accessible disclosure, with a bounded scrolling area for long details.
+- The selected conversation header displays its full chat ID and a Copy chat ID button. Copy feedback appears beside it; the ID stays selectable if clipboard access is unavailable.
 
 ## Starting fixtures
 
