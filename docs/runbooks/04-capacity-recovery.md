@@ -8,7 +8,7 @@ Use the [operator runbook](../demo-runbook.md) for startup and shared controls. 
 
 Use **Capacity recovery**. C1 serves Singapore to Rotterdam and starts with historical confirmed bookings of 25 m³ and 3 m³. Its 30 m³ ledger has 28 booked, 0 reserved, and 2 available. The clock starts at 12 October 2026, 09:00.
 
-Complete supported A requirements receive ordinary confirmed evidence. Only actual 2 m³ headroom blocks its 4 m³ hold. Do not create uncertainty or a timing gate. After cancellation the handler revalidates and may proactively hold without orchestrator approval. If an obsolete restriction exists, explicit clearing and an addressed notice restore discretion, not automatic reservation. This contract awaits restriction-only verification; earlier observations remain historical.
+Complete supported A requirements receive ordinary confirmed evidence. Actual 2 m³ headroom blocks its requested 4 m³ hold. Do not create uncertainty or a timing gate. After cancellation the handler revalidates and may hold under A's explicit standing request in step 4 without asking again or seeking orchestrator approval. Waiting-list consent alone would not authorize a hold. If an obsolete restriction exists, explicit clearing and an addressed notice restore discretion, not automatic reservation. Earlier observations remain historical; this guide adds no verification claim.
 
 ## Operator steps
 

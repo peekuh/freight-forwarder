@@ -93,7 +93,7 @@ These implement quote publication, reservation, booking, release, requirement up
 
 **Send quote:** validate own requirements, costs, terms and price validity. Record a price-only quote and customer message without holding space. quote.sent is observable, never an approval gate or allocation revision feedback loop.
 
-**Reserve space:** in one transaction check response-paired model basis and arrived notices, applicable current restrictions, own input, fresh terms/evidence, timing, margin, capacity and uniqueness. Missing policy is no orchestration veto, not guaranteed feasibility. A handler may proactively hold when warranted; honor quote-only instructions and never require every quote to become a hold.
+**Reserve space:** in one transaction check response-paired model basis and arrived notices, required hold_message_id evidence, applicable current restrictions, own input, fresh terms/evidence, timing, margin, capacity and uniqueness. Missing policy is no orchestration veto, not guaranteed feasibility. Shipment details alone authorize a quote and a hold question. An explicit request or clear consent authorizes an optional hold, not booking. Initial requests need no redundant ask; renewal requires fresh consent.
 
 **Confirm booking:** validate acceptance, reservation identity, agreed terms, receipt time and duplicate processing. Convert held volume once. Later competition or restrictions cannot veto an existing valid commitment.
 

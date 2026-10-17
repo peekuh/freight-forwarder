@@ -74,7 +74,7 @@ A successful reservation message includes its ID, linked quote, volume, and actu
 
 Proactive replies appear in the same conversation. Historical quoted terms remain unchanged; the status of a linked reservation or booking is shown separately. No checkout form or additional customer workflow is introduced.
 
-The enquiry handler decides whether a proactive hold is warranted. Honor quote-only/no-hold instructions; not every quote must become a hold. No positive orchestrator permission or global review-pending blocker appears in the UI. Show actual applicable restrictions and real evidence/capacity limits through existing status and activity views. Clearing a restriction restores local discretion without creating a reservation.
+The enquiry handler judges holds within actual customer consent. Shipment details alone produce a quote and a question about a five-simulated-minute hold, with no reservation. A clear yes or explicit request permits an optional actual hold without a redundant ask; hold consent does not book. No positive orchestrator permission or global review-pending blocker appears in the UI. Show actual applicable restrictions and real evidence/capacity limits through existing status and activity views. Clearing a restriction creates no reservation.
 
 Fresh interest after expiry requires local revalidation and a new reservation ID, not orchestrator approval. Existing valid holds remain protected and confirmable when comparative information arrives later. The UI layout and ordinary operator messages stay unchanged; do not add an approval queue or timing controls.
 
@@ -223,7 +223,7 @@ These are different states of the same interface, not requests for additional pa
 - A requests 4 m³ and requires delivery by 20 October, 18:00 UTC.
 - The fresh confirmed fulfilment estimate supports warehouse arrival at 14:00, acceptance by 11:30, and $350 incremental costs. A $500 offer meets the $100 minimum contribution policy.
 
-### Customer conversation excerpts
+### Historical customer conversation excerpts
 
 **A:** “Please arrange 4 m³ from Singapore to Rotterdam, pickup zone Z1. The cargo is ready today at 09:00 UTC. It must reach the destination warehouse by 20 October at 18:00 UTC.”
 
@@ -232,6 +232,8 @@ These are different states of the same interface, not requests for additional pa
 **A:** “Yes, keep me on the waiting list.”
 
 After a confirmed external cancellation and fresh feasibility checks:
+This preserved example predates ask-first holds. Its waiting-list reply does not authorize a reservation. In the current details-only flow, the quote must ask whether A wants a five-simulated-minute hold and capacity stays unchanged until actual customer consent arrives. The reservation and booking excerpts below are conditional on that missing consent, not a current executed conversation.
+
 
 **Forwarder:** “Quote Q-A1 is $500 for collection, consolidation, and transport of your 4 m³ shipment to the destination warehouse. Departure: 13 October at 06:00 UTC. Estimated arrival: 18 October at 12:00 UTC. Price quote only: space is not reserved and remains subject to availability. Customs, duties, insurance, and last-mile delivery are not included.”
 
@@ -256,7 +258,7 @@ The 09:11 expiry assumes reservation creation at 09:06 with the five-minute defa
 | A accepts | 29 m³ | 0 m³ | 1 m³ |
 | Former reservation expiry passes after conversion | 29 m³ | 0 m³ | 1 m³ |
 
-Cancellation is triggered on Events and becomes visible on Dashboard. A's proactive quote and subsequent reservation confirmation appear in its chat without another customer prompt. Quote sending and reservation are distinct transitions; the event history must show which actually consumed space, without artificial UI delays.
+Cancellation is triggered on Events and becomes visible on Dashboard. A may receive a proactive quote in its chat. A subsequent reservation requires an existing explicit hold request or a reply consenting to the hold question, not merely shipment facts or waiting-list consent. Quote sending and reservation are distinct transitions; the event history must show which actually consumed space, without artificial UI delays.
 
 ## 7. Design states and functional acceptance checks
 
@@ -267,7 +269,7 @@ The design handoff must cover these meaningful states without adding features:
 3. B accepts its reservation before expiry. Exactly one booking appears in chat, enquiry state, and capacity totals.
 4. B's hold expires when time advances. Capacity is released; A may obtain a separate reservation against its quote, but is not automatically booked.
 5. A announces an earlier deadline while B's reservation remains active. Progress records show the updated constraint, but B's promised expiry is not silently shortened.
-6. An external cancellation causes the case 4 progression shown above without another message from A.
+6. An external cancellation causes the case 4 progression shown above under A's prior explicit hold request. Without that request, expect a quote and hold question, not reservation.
 7. A collection update invalidates an unsent C1 recommendation. Progress identifies the conflicting timing and C2 is offered only if current evidence supports it. A rejected or unavailable alternative is an acceptable truthful result.
 8. A request is missing a decisive fact; an event fails; or live state is temporarily unavailable. The UI communicates the actual limitation rather than showing a success state.
 

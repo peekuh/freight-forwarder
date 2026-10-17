@@ -30,7 +30,7 @@ Quote publication never acquires capacity. Reservation is a separate, guarded at
 
 The customer's deadline for receiving a quote is not their acceptance deadline. A matching quote issued on time can still be accepted afterward while its price validity, provider confirmation window, and supporting evidence remain valid.
 
-Temporary reservations do not require another customer approval step; they are the forwarder's five-minute opportunity hold. Only booking requires acceptance. The agent must not stop at an eligible quote and ask for unnecessary approval before reserving when a hold is requested or proactively warranted.
+Temporary reservations require actual customer hold consent. Shipment facts alone authorize assessment and quotation, followed by a question about a five-simulated-minute hold. An explicit initial hold request or a clear yes to that question avoids a redundant ask. This is distinct from acceptance of the exact current quote with a booking request. Earlier proactive-hold behavior is historical, not the current permission model. Enquiry judgment remains local within consent, actual restrictions and deterministic checks; no orchestrator approval is added.
 
 The model-facing proposal tool does not accept an arbitrary selling-price number. A live run passed the provider's cost as the sale price and falsely classified profitable freight as zero-margin. The domain pricing policy computes price and contribution, incorporating only a genuinely stated customer budget.
 

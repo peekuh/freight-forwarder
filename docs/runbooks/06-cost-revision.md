@@ -2,7 +2,7 @@
 
 Manually time a real provider-cost update before an initial calculation becomes an issued offer. If quotation wins the race, preserve the run and report unsent revision unexercised.
 
-The handler owns refreshed pricing and hold judgment without orchestration approval. Quote observation is not a permission gate. Honor genuine quote-only instructions, but never introduce one or an artificial wait to manufacture the unsent-update window. A separate hold depends on actual intent or local proactive judgment, not a mandatory quote-to-hold rule. This guide supplies no new verification evidence.
+The handler owns refreshed pricing and hold judgment within actual customer consent, without orchestration approval. Quote observation is not a permission gate. Honor genuine quote-only instructions, but never introduce one or an artificial wait to manufacture the unsent-update window. The explicit hold request in step 3 authorizes an optional separate hold after local checks; shipment details alone would require a quote and hold question first. This guide supplies no new verification evidence.
 
 Use the [operator runbook](../demo-runbook.md) for startup and shared controls. The messages below are examples, not required wording. All dates and times are UTC.
 

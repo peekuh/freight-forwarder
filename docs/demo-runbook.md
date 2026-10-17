@@ -66,7 +66,7 @@ All existing fixtures give complete supported enquiries ordinary confirmed evide
 
 ## Enquiry discretion and restrictions
 
-Ordinary assessment, quotes, holds and renewal do not await orchestrator approval. The handler decides whether a proactive hold is warranted from its own requirements, evidence, terms, margin, cutoff and actual capacity. A quote holds no space; not every quote should become a hold. Honor genuine quote-only/no-hold instructions, but never add them to create a demonstration window.
+Ordinary assessment, quotes, customer-consented holds and renewal do not await orchestrator approval. Shipment details authorize assessment and quotation, not reservation. After quoting, ask whether the customer wants a five-simulated-minute hold. A clear yes or an explicit hold request authorizes an optional actual hold after local evidence, terms, margin, cutoff, capacity and restriction checks. An explicit initial hold request needs no redundant question. Hold consent does not authorize booking; booking requires acceptance of the exact current quote with a booking request.
 
 The orchestrator observes quotes and ordinary progress without routine instructions. Only actual current `wait` or `needs_evidence` restrictions veto matching new acquisition. Missing policy or an unrelated restriction is no orchestration block, not a feasibility guarantee. A materially better competitor may cause a targeted restriction before commitment, never revoke an existing valid hold. No extra UI controls or approval queue are needed.
 
@@ -74,10 +74,10 @@ Policy publication replaces the complete sparse restriction snapshot and preserv
 
 Expiry alone is not an orchestration veto. Fresh interest after expiry can support a new hold after local revalidation without policy publication. No fresh request means no automatic renewal. A status question or old linked acceptance cannot silently renew. Existing holds and bookings remain protected.
 
-The guides describe the current contract, not guaranteed outcomes. The [restriction-only verification record](restriction-only-verification.md) documents the exercised hold, expiry, renewal and veto-clearance flows, including their limits. Earlier linked records exercised an approval model; their run IDs and outcomes are preserved.
+The guides describe the current contract, not guaranteed outcomes. The [restriction-only verification record](restriction-only-verification.md) documents historical hold, expiry, renewal and veto-clearance flows before customer-confirmed holds. Earlier linked records exercised an approval model. Their run IDs and outcomes are preserved; none establishes a pass for the new consent boundary.
 
 Scenario 6 uses the current $100 minimum-contribution policy. Its fixture calculation changes from a potential $500 offer to an $800 offer when total incremental costs rise to $700. This is not the earlier illustrative $200-floor example. The guide requires the original calculation to stay unsent.
 
 If the required result does not appear, inspect the actual waiting reason, event acknowledgement, and errors. Preserve the run rather than describing an outcome the audience cannot see.
 
-See [restriction-only verification](restriction-only-verification.md) for current tested behavior. The [historical genuine-competition record](genuine-competition-verification.md) and [older browser record](demo-runbook-verification.md) describe former contracts. Conditional B-held continuations are not an unconditional seven-scenario pass.
+See [restriction-only verification](restriction-only-verification.md) for the prior restriction-only behavior. The [historical genuine-competition record](genuine-competition-verification.md) and [older browser record](demo-runbook-verification.md) describe former contracts. Parent-run verification must exercise details-only quote and question with no hold, actual hold consent without booking, and subsequent booking acceptance. Conditional B-held continuations are not an unconditional seven-scenario pass.

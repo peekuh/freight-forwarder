@@ -66,5 +66,5 @@ C3 and C4 remain at 0 booked, 0 reserved, and 30 available each. Neither serves 
 - B is accepted, renewed automatically without fresh post-expiry customer interest, or remains held after all timely receipts are resolved and expiry is processed.
 - A receives only a quote or clearing notice, not a real 4 m³ reservation. Neither is a hold.
 - A is booked without customer acceptance, either shipment consumes capacity twice, or both shipments hold overlapping C1 capacity.
-- A requires a new prompt to obtain the fallback despite its active waiting-list consent and supported opportunity. Inspect the actual waiting reason and activity; do not silently prompt through a failed proactive transition.
+- A requires a new prompt despite its still-applicable explicit hold request from guide 1 and supported opportunity. Waiting-list consent alone does not authorize reservation. Inspect actual waiting reason and activity; do not silently prompt through a failed consent-backed transition.
 - A customer chat exposes another shipper's information or private contribution comparison.
