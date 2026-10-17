@@ -268,14 +268,14 @@ def case4(demo):
     assert not demo.holds(state, inquiry)
     small_booking = next(b for b in state["bookings"] if b["status"] == "confirmed" and b["volume"] == 3)
     demo.action(f"/bookings/{small_booking['id']}/cancel")
-    state = demo.wait("proactive reservation after cancellation", lambda s: bool(demo.holds(s, inquiry)))
+    state = demo.wait("customer-requested reservation after cancellation", lambda s: bool(demo.holds(s, inquiry)))
     state = demo.accept(chat, inquiry, demo.holds(state, inquiry)[0])
     demo.action("/clock/advance", {"minutes": 6})
     state = demo.state()
     c1 = next(c for c in state["containers"] if c["id"] == "C1")
     assert (c1["booked"], c1["reserved"], c1["available"]) == (29, 0, 1)
     assert len(demo.bookings(state, inquiry)) == 1
-    return {"case": 4, "outcome": "Cancellation proactively led to A booking; old expiry did not free booked capacity"}
+    return {"case": 4, "outcome": "Cancellation enabled A's requested hold and later accepted booking; old expiry did not free booked capacity"}
 
 
 def case5(demo):
@@ -488,17 +488,45 @@ def protected_hold(demo):
     return {"case": "protected-hold", "outcome": "Existing A hold accepted despite B's later competing enquiry"}
 
 
+def hold_consent(demo):
+    demo.reset("competition")
+    chat, inquiry = demo.chat(
+        "Please quote 4 m3 of standard dry cartons from Singapore to Rotterdam warehouse, "
+        "pickup zone Z1. Cargo is ready 12 October 2026 at 09:00 UTC. "
+        "It must arrive by 20 October 2026 at 18:00 UTC."
+    )
+    def quoted_and_waiting(state):
+        messages = next(c["messages"] for c in state["chats"] if c["id"] == chat)
+        return (
+            any(message.get("quoteId") for message in messages)
+            and any(message["sender"] == "forwarder" and not message.get("quoteId") and not message.get("reservationId")
+                and "hold" in message["text"].lower() and "five" in message["text"].lower() and "?" in message["text"]
+                for message in messages)
+            and any(item["id"] == inquiry and item["agentState"] in ("waiting", "idle") for item in state["inquiries"])
+        )
+    state = demo.wait("quote and customer-visible hold-consent question", quoted_and_waiting)
+    assert not any(r["inquiryId"] == inquiry for r in state["reservations"]), "Shipment facts must never create a hold"
+    assert not demo.bookings(state, inquiry)
+    demo.message(chat, "Yes, hold it for me.")
+    state = demo.wait("customer-consented hold", lambda s: bool(demo.holds(s, inquiry)))
+    assert len(demo.holds(state, inquiry)) == 1
+    assert demo.holds(state, inquiry)[0]["volume"] == 4
+    assert not demo.bookings(state, inquiry), "Yes to a hold is not booking acceptance"
+    state = demo.accept(chat, inquiry, demo.holds(state, inquiry)[0])
+    return {"case": "hold-consent", "outcome": "Details produced a quote and hold question without reservation; hold consent created only a hold; separate acceptance booked", "booking": demo.bookings(state, inquiry)[0]["id"]}
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--base-url", default="http://127.0.0.1:8000")
-    parser.add_argument("--case", choices=[str(number) for number in range(1, 8)] + ["lanes", "alone", "worse-b", "protected-hold"])
+    parser.add_argument("--case", choices=[str(number) for number in range(1, 8)] + ["lanes", "alone", "worse-b", "protected-hold", "hold-consent"])
     parser.add_argument("--timeout", type=float, default=180)
     parser.add_argument("--allow-reset", action="store_true")
     args = parser.parse_args()
     if not args.allow_reset:
         parser.error("This exercises real model calls and resets the demo. Pass --allow-reset explicitly.")
     demo = LiveDemo(args.base_url, args.timeout)
-    cases = {"1": case1, "2": case2, "3": case3, "4": case4, "5": case5, "6": case6, "7": case7, "lanes": lane_coverage, "alone": alone, "worse-b": worse_b, "protected-hold": protected_hold}
+    cases = {"1": case1, "2": case2, "3": case3, "4": case4, "5": case5, "6": case6, "7": case7, "lanes": lane_coverage, "alone": alone, "worse-b": worse_b, "protected-hold": protected_hold, "hold-consent": hold_consent}
     exit_status = 0
     for number in ([args.case] if args.case else cases):
         print(f"Running live case {number}", flush=True)
