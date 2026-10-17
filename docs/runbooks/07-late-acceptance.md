@@ -8,6 +8,8 @@ Use the [operator runbook](../demo-runbook.md) for startup and shared controls. 
 
 Use **Competing enquiries**, not **Booking confirmed**. There is no separate late-acceptance fixture. C1 starts with a historical 24 m³ booking, 0 reserved, and 6 available. A requests 4 m³. Create B only after A's hold expires, and give B 3 m³, not the 5 m³ used in the other competition guides.
 
+Expiry alone creates no orchestration veto. If A instead makes a valid fresh hold request while 4 m³ remains available, its handler may locally revalidate and create a new hold without orchestrator approval. That is a legitimate alternate timing outcome. This branch sends no fresh A interest until B books, so current capacity, not an expiry-only restriction, explains A's later no-booking result. Old linked acceptance and status questions cannot silently renew. Keep expired and new reservations as distinct records.
+
 ## Operator steps
 
 1. Open **Events**. Under **Starting scenario**, choose **Competing enquiries** in **Scenario to restore**. Click **Reset demo**, then **Reset demo** in the confirmation dialog. Reset replaces all chats and drafts in the shared run. Wait for **Latest server result** to show **Server acknowledged**.

@@ -2,6 +2,8 @@
 
 Ask for a firm answer before B's hold expires, then check that A receives an honest answer and B keeps its commitment.
 
+This is a conditional B-held continuation, not a guaranteed winner. A's handler interprets its own deadline and replies without orchestrator approval. An urgency update may warrant particular coordination, but never revokes B's valid hold or shortens its expiry. Follow the shared guide's restriction-only contract.
+
 ## Starting fixture
 
 Use **Competing enquiries**. First view **Existing shipper 1** in **Chats**, with **Seeded history** and **Booking confirmed**. C1 begins at 24 m³ booked, no reserved volume, and 6 m³ available. The simulation starts at 12 October 2026, 09:00 UTC.

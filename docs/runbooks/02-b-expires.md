@@ -36,7 +36,7 @@ Do not add an earlier answer deadline or a budget in this case.
 
 6. Open **Events** → **Advance time**. Set **Advance by (minutes)** to `6`. Click **Advance manual time** once. Wait for **Latest server result** to acknowledge 09:06 UTC and B's actual **Reservation expired** state, with no booking. An unexpired price quote is not a continuing hold.
 
-7. In **Dashboard**, follow A's reassessment without another A prompt. B's expiry releases 5 m³, briefly restoring C1 to 24 booked, 0 reserved, 6 available. Wait for A's separate evidence-backed 4 m³ hold. C1 then reads 24 booked, 4 reserved, 2 available. Inspect A's current quote and **Hold deadline**, normally 09:11 UTC. Do not advance again. B stays expired, not automatically renewed.
+7. Follow A's reassessment without another A prompt. B's expiry releases 5 m³, briefly restoring 24 booked, 0 reserved, 6 available. If an actual restriction on A remains, the orchestrator must explicitly clear its obsolete grounds and notify A. A then independently revalidates and may create its separate 4 m³ hold without a positive grant. Clearing itself creates no hold. Check the real quote and deadline, normally 09:11. Do not advance again. B stays expired without fresh interest; expiry alone cannot create a new veto.
 
 8. In A's chat, review its current quote and active hold. Send this suggested acceptance with **Send message**.
 
@@ -64,7 +64,7 @@ C3 and C4 remain at 0 booked, 0 reserved, and 30 available each. Neither serves 
 - A holds first. Preserve the run and report the B-expiry continuation unexercised. Do not preempt A or silently rerun until B wins.
 - Time advances before B actually holds space, provider status was manipulated to stage competition, or a stale reserve result is passed off as actual model reassessment.
 - B is accepted, renewed automatically without fresh post-expiry customer interest, or remains held after all timely receipts are resolved and expiry is processed.
-- A receives only a quote or policy permission, not a real 4 m³ reservation. Do not accept these as a hold.
+- A receives only a quote or clearing notice, not a real 4 m³ reservation. Neither is a hold.
 - A is booked without customer acceptance, either shipment consumes capacity twice, or both shipments hold overlapping C1 capacity.
 - A requires a new prompt to obtain the fallback despite its active waiting-list consent and supported opportunity. Inspect the actual waiting reason and activity; do not silently prompt through a failed proactive transition.
 - A customer chat exposes another shipper's information or private contribution comparison.

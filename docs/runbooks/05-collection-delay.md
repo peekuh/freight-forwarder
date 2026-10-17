@@ -4,6 +4,8 @@ Show C1 rejected after collection misses its cutoff, then book C2 only after che
 
 Use the [operator runbook](../demo-runbook.md) for startup and shared controls. The messages below are examples, not required wording. All dates and times are UTC.
 
+The handler owns local evidence and option judgment; C2 needs no positive orchestrator approval. A particular changed-evidence notice may prompt reassessment. Only applicable current restrictions veto new acquisition through orchestration. Clearing restores discretion, not a hold. If C1 was already held, preserve that commitment and surface the exception; do not move it to stage this continuation.
+
 ## Starting fixture
 
 Use **Collection delay**. C1 starts with 25 m³ booked, 0 reserved, and 5 available. C2 is an empty 30 m³ departure on the same lane. Both plans initially have confirmed evidence for complete supported requirements. The operator manually times a real arrival update during processing. No pause or provider-status gate guarantees that it arrives before commitment.
