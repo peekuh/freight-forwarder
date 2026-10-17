@@ -207,18 +207,20 @@ def make_tools(session):
         return [publish_policy, addressed_notice, record_progress, wait_for_event]
 
     @tool
-    def update_requirements(message_ids: list[str], changes: RequirementsPatch, summary: str, interpretation: Literal["requirements", "quote_acceptance", "renewal_request"] = "requirements") -> dict:
+    def update_requirements(message_ids: list[str], changes: RequirementsPatch, summary: str, interpretation: Literal["requirements", "hold_request", "quote_acceptance", "renewal_request"] = "requirements") -> dict:
         """Interpret exact customer message IDs using ONLY newly supplied requirement changes.
 
         A greeting or question with no new shipment facts MUST use changes={}.
         Omit unknown fields; never supply empty strings, current-time dates, zero budgets,
         or false consent as placeholders. Explicit null clears a supported nullable constraint.
         Existing-hold acceptance/decline: confirm/release BEFORE marking it processed.
-        Unreserved-quote acceptance: changes={}, interpretation=quote_acceptance classifies
-        actual acceptance intent without booking. For a real post-expiry request to hold again,
-        use interpretation=renewal_request; never classify a status question as fresh interest.
-        An already-processed requirements/acknowledgement source may be corrected to renewal_request
-        with changes={} when its actual meaning was missed. Timestamp/ownership checks still apply.
+        Classify an actual explicit hold request or contextual yes to the hold question as
+        hold_request, including with newly supplied shipment facts. Details, unrelated yes,
+        quote-only requests and status questions are not hold consent.
+        Unreserved-quote booking acceptance: changes={}, interpretation=quote_acceptance.
+        A real post-expiry request to hold again uses renewal_request.
+        Already-processed requirements/acknowledgement sources may be corrected with
+        changes={} when actual hold, renewal or quote-acceptance intent was missed.
         """
         return domain_call(services.update_requirements, run_id=run_id, inquiry_id=inquiry_id, message_ids=message_ids, changes=changes.model_dump(mode="json", exclude_unset=True), summary=summary, interpretation=interpretation)
 
@@ -239,12 +241,12 @@ def make_tools(session):
         return customer_tool_result(result, runtime, "send_quote")
 
     @tool
-    def reserve_space(quote_id: str, runtime: ToolRuntime, renewal_message_id: str | None = None) -> dict | Command:
-        """Acquire a real temporary hold with current own evidence and no applicable restriction.
+    def reserve_space(quote_id: str, hold_message_id: str, runtime: ToolRuntime) -> dict | Command:
+        """Acquire a customer-requested temporary hold, never one based only on shipment facts.
 
-        After an earlier expired/released hold, renewal_message_id must cite fresh customer
-        interest classified as renewal_request or matching quote_acceptance after expiry/release,
-        never a status question. Existing booking consent still requires exact matching quote terms.
+        Cite the actual processed hold_request, renewal_request or exact quote_acceptance
+        source as hold_message_id. A prequote explicit hold request can support its shipment's
+        quote. Renewal needs fresh post-expiry/release intent. Hold consent is not booking.
         """
         with transaction.atomic():
             world = services._lock_world(run_id)
@@ -259,21 +261,22 @@ def make_tools(session):
                             tool_call_id=runtime.tool_call_id, name="reserve_space",
                         )],
                     })
-            result = domain_call(services.reserve_space, run_id=run_id, inquiry_id=inquiry_id, quote_id=quote_id, command_id=reserve_command, renewal_message_id=renewal_message_id)
+            result = domain_call(services.reserve_space, run_id=run_id, inquiry_id=inquiry_id, quote_id=quote_id, command_id=reserve_command, hold_message_id=hold_message_id)
             fresh_request_correction = False
-            if result.get("code") == "fresh_interest_required":
+            if result.get("code") in ("hold_consent_required", "fresh_interest_required"):
+                inquiry = Inquiry.objects.get(run_id=run_id, pk=inquiry_id)
+                candidates = Message.objects.filter(
+                    run_id=run_id, chat_id=inquiry.chat_id, sender="shipper",
+                ).filter(
+                    Q(processed=False) | Q(interpretation__in=["hold_request", "renewal_request", "requirements", "acknowledgement"])
+                    | Q(interpretation="quote_acceptance", quote_id=quote_id),
+                ).filter(Q(quote_id=quote_id) | Q(quote__isnull=True, reservation__isnull=True))
                 previous = Reservation.objects.filter(run_id=run_id, inquiry_id=inquiry_id, status__in=["expired", "released"]).order_by("-held_at").first()
                 if previous:
                     boundary = previous.expires_at if previous.status == "expired" else previous.status_changed_at
-                    candidates = Message.objects.filter(
-                        run_id=run_id, chat_id=previous.inquiry.chat_id, sender="shipper",
-                    ).filter(
-                        Q(processed=False) | Q(interpretation__in=["renewal_request", "requirements", "acknowledgement"])
-                        | Q(interpretation="quote_acceptance", quote_id=quote_id),
-                    ).exclude(reservation_id=previous.id)
-                    if renewal_message_id is not None:
-                        candidates = candidates.filter(pk=renewal_message_id)
-                    fresh_request_correction = boundary is not None and candidates.filter(received_at__gte=boundary).exists()
+                    candidates = candidates.exclude(reservation_id=previous.id)
+                    candidates = candidates.filter(received_at__gte=boundary) if boundary is not None else candidates.none()
+                fresh_request_correction = candidates.exists()
         if result.get("code") in RESERVATION_WAIT_ERRORS or result.get("code") == "fresh_interest_required" and not fresh_request_correction:
             return Command(update={
                 "waiting_reason": f"{result['code']}: {result['message']}",

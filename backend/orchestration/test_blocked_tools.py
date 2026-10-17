@@ -17,7 +17,9 @@ from orchestration.test_support import database_node, execute_tool_with_connecti
 
 
 class BlockedReservationToolTests(DomainHelpers, TransactionTestCase):
-    def invoke_reservation(self, inquiry, quote, renewal_message_id=None):
+    def invoke_reservation(self, inquiry, quote, hold_message_id=None):
+        if hold_message_id is None:
+            hold_message_id = "" if inquiry.reservations.exists() else self.hold_source_id(inquiry.id) or ""
         session = session_for(self.world.run_id, inquiry.id)
 
         def next_context(state):
@@ -39,7 +41,7 @@ class BlockedReservationToolTests(DomainHelpers, TransactionTestCase):
         call_id = str(uuid4())
         reviewed = load_agent_context(session, {})["context_basis"]
         result = builder.compile().invoke({"reviewed_basis": reviewed, "waiting_reason": "", "messages": [AIMessage(content="", tool_calls=[{
-            "name": "reserve_space", "id": call_id, "type": "tool_call", "args": {"quote_id": quote["id"], "renewal_message_id": renewal_message_id},
+            "name": "reserve_space", "id": call_id, "type": "tool_call", "args": {"quote_id": quote["id"], "hold_message_id": hold_message_id},
         }])]})
         message = result["messages"][-1]
         self.assertEqual(message.tool_call_id, call_id)
@@ -104,7 +106,7 @@ class BlockedReservationToolTests(DomainHelpers, TransactionTestCase):
         self.assertFalse(result["waiting_reason"])
         self.assertTrue(Activity.objects.filter(title="Blocked tool continued").exists())
         self.assertFalse(Reservation.objects.filter(inquiry=inquiry, status="active").exists())
-        corrected, outcome = self.invoke_reservation(inquiry, quote, renewal_message_id=receipt)
+        corrected, outcome = self.invoke_reservation(inquiry, quote, hold_message_id=receipt)
         self.assertTrue(outcome["ok"])
         self.assertFalse(corrected["waiting_reason"])
         self.assertNotEqual(outcome["result"]["id"], old["id"])
@@ -122,7 +124,7 @@ class BlockedReservationToolTests(DomainHelpers, TransactionTestCase):
         result, outcome = self.invoke_reservation(inquiry, quote)
         self.assertEqual(outcome["code"], "fresh_interest_required")
         self.assertFalse(result["waiting_reason"])
-        corrected, outcome = self.invoke_reservation(inquiry, quote, renewal_message_id=acceptance)
+        corrected, outcome = self.invoke_reservation(inquiry, quote, hold_message_id=acceptance)
         self.assertTrue(outcome["ok"])
         self.assertFalse(corrected["waiting_reason"])
         renewed = outcome["result"]
@@ -139,16 +141,39 @@ class BlockedReservationToolTests(DomainHelpers, TransactionTestCase):
         services.advance_clock(self.run, command_id(), 5)
         receipt = services.receive_message(self.run, inquiry.chat_id, "Please hold again now.", command_id())["entityId"]
         services.update_requirements(self.run, inquiry.id, [receipt], {}, "Acknowledged without classifying renewal intent.")
-        result, outcome = self.invoke_reservation(inquiry, quote, renewal_message_id=receipt)
+        result, outcome = self.invoke_reservation(inquiry, quote, hold_message_id=receipt)
         self.assertEqual(outcome["code"], "fresh_interest_required")
         self.assertFalse(result["waiting_reason"])
         self.assertTrue(Activity.objects.filter(title="Blocked tool continued").exists())
         self.assertFalse(Reservation.objects.filter(inquiry=inquiry, status="active").exists())
         services.update_requirements(self.run, inquiry.id, [receipt], {}, "Actual post-expiry request to hold again.", interpretation="renewal_request")
         services.prepare_options(self.run, inquiry.id)
-        corrected, outcome = self.invoke_reservation(inquiry, quote, renewal_message_id=receipt)
+        corrected, outcome = self.invoke_reservation(inquiry, quote, hold_message_id=receipt)
         self.assertTrue(outcome["ok"])
         self.assertFalse(corrected["waiting_reason"])
         self.assertNotEqual(outcome["result"]["id"], old["id"])
         self.assertEqual(Reservation.objects.get(pk=old["id"]).status, "expired")
         self.assertFalse(Event.objects.filter(run_id=self.run, kind="policy.published").exists())
+
+    def test_initial_missed_hold_request_remains_runnable_for_classification(self):
+        inquiry, _ = self.customer(request_hold=False)
+        quote = self.offer(inquiry)
+        receipt = services.receive_message(self.run, inquiry.chat_id, "Yes, hold it for me.", command_id())["entityId"]
+        services.update_requirements(self.run, inquiry.id, [receipt], {}, "Acknowledged without hold classification.")
+        result, outcome = self.invoke_reservation(inquiry, quote, hold_message_id=receipt)
+        self.assertEqual(outcome["code"], "hold_consent_required")
+        self.assertFalse(result["waiting_reason"])
+        self.assertFalse(Reservation.objects.filter(inquiry=inquiry).exists())
+        services.update_requirements(self.run, inquiry.id, [receipt], {}, "Actual answer to the hold question.", interpretation="hold_request")
+        services.prepare_options(self.run, inquiry.id)
+        result, outcome = self.invoke_reservation(inquiry, quote, hold_message_id=receipt)
+        self.assertTrue(outcome["ok"])
+        self.assertFalse(result["waiting_reason"])
+
+    def test_details_only_failure_remains_runnable_to_ask_consent(self):
+        inquiry, source = self.customer(request_hold=False)
+        quote = self.offer(inquiry)
+        result, outcome = self.invoke_reservation(inquiry, quote, hold_message_id=source)
+        self.assertEqual(outcome["code"], "hold_consent_required")
+        self.assertFalse(result["waiting_reason"])
+        self.assertFalse(Reservation.objects.filter(inquiry=inquiry).exists())

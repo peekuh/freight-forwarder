@@ -30,7 +30,7 @@ from orchestration.worker import postgres_connection_string
 class ReviewedNoticeBoundaryTests(DomainHelpers, TransactionTestCase):
     def setUp(self):
         super().setUp()
-        self.inquiry, _ = self.customer()
+        self.inquiry, self.hold_message_id = self.customer()
         self.quote = self.offer(self.inquiry)
         
         self.session = session_for(self.world.run_id, self.inquiry.id)
@@ -51,7 +51,7 @@ class ReviewedNoticeBoundaryTests(DomainHelpers, TransactionTestCase):
     def intent(self, basis, call_id=None, quote_id=None):
         return {"waiting_reason": "", "reviewed_basis": basis, "messages": [AIMessage(content="", tool_calls=[{
             "name": "reserve_space", "id": call_id or str(uuid4()), "type": "tool_call",
-            "args": {"quote_id": quote_id or self.quote["id"]},
+            "args": {"quote_id": quote_id or self.quote["id"], "hold_message_id": self.hold_message_id},
         }])]}
 
     def outcome(self, result):
@@ -298,7 +298,9 @@ class ReviewedNoticeBoundaryTests(DomainHelpers, TransactionTestCase):
 
     def test_review_basis_is_not_a_model_controlled_tool_argument(self):
         reserve = next(tool for tool in make_tools(self.session) if tool.name == "reserve_space")
-        self.assertEqual(set(reserve.tool_call_schema.model_json_schema()["properties"]), {"quote_id", "renewal_message_id"})
+        schema = reserve.tool_call_schema.model_json_schema()
+        self.assertEqual(set(schema["properties"]), {"quote_id", "hold_message_id"})
+        self.assertIn("hold_message_id", schema["required"])
 
     def test_closed_enquiry_needs_no_clearing_notification(self):
         receipt = services.receive_message(self.run, self.inquiry.chat_id, "Please withdraw this enquiry.", command_id())

@@ -79,7 +79,7 @@ class OperationalNoticeTests(DomainHelpers, TransactionTestCase):
         work = WorkItem.objects.get(pk=notice["workId"])
         self.assertEqual(model_delivery(work)["inquiryId"], inquiry.id)
         self.assert_domain_error("allocation_restricted", services.reserve_space,
-            self.run, inquiry.id, quote["id"], command_id())
+            self.run, inquiry.id, quote["id"], command_id(), hold_message_id=self.hold_source_id(inquiry.id))
         self.assertFalse(Reservation.objects.filter(inquiry=inquiry).exists())
 
     def test_raw_private_event_data_is_not_delivered_as_operational_instruction(self):
