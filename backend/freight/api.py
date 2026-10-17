@@ -7,6 +7,7 @@ from django.http import StreamingHttpResponse
 from ninja import Router, Status
 
 from . import schemas, services
+from .observer import orchestration_revision
 
 router = Router(tags=["Freight world"])
 ERRORS = {
@@ -63,7 +64,10 @@ def reset_world(request, payload: schemas.ResetWorld):
 
 def _revision():
     world = services.get_world()
-    return {"runId": str(world.run_id), "revision": world.revision}
+    return {
+        "runId": str(world.run_id), "revision": world.revision,
+        "orchestrationRevision": orchestration_revision(world.run_id),
+    }
 
 
 def _sse(event, data):

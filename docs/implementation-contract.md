@@ -25,7 +25,7 @@ Freight domain models: Chat (independent, empty allowed), Inquiry (one per chat 
 All JSON uses camelCase; IDs are strings. ISO UTC timestamps; money is integer cents; volume is number in m3 backed by Decimal. API prefix /api.
 
 - GET /api/state -> WorldSnapshot (below).
-- GET /api/events/stream -> SSE `event: state`, data `{runId,revision}` whenever current world changes, plus heartbeat. Frontend refreshes GET state; initial SSE connection also emits revision. Use async StreamingHttpResponse under ASGI; no holding transactions while streaming. Failures remain visible.
+- GET /api/events/stream -> SSE `event: state` whenever the current world or relevant current-run orchestration inbox changes, plus heartbeat. Its revision cursor includes `orchestrationRevision` from relevant WorkItem creation and status updates, excluding heartbeat-only writes. Frontend refreshes GET state through its existing provider; initial SSE connection also emits revision. Use async StreamingHttpResponse under ASGI; no holding transactions while streaming. Failures remain visible.
 - POST /api/chats `{runId,commandId,shipper?}` -> ActionResult; entityId is chat ID.
 - POST /api/chats/{id}/messages `{runId,commandId,text}` -> ActionResult; persist message/requirements-pending guard/event immediately, do not wait for LLM.
 - POST /api/bookings/{id}/cancel `{runId,commandId}` -> ActionResult.
@@ -42,6 +42,7 @@ ActionResult: `{ok:boolean,message:string,entityId?:string,runId:string,revision
 {
  runId, revision, allocationRevision, scenarioId, now,
  agentStatus: {configured:boolean, workerOnline:boolean, model:string, lastError:string|null},
+ orchestration: {status:'idle'|'working'|'waiting'|'error'|'cancelled'|'not_started',waitingReason:string|null,restrictions:[{inquiryId,containerId:string|null,action:'wait'|'needs_evidence',reason}],signals:ObserverSignal[]},
  chats: [{id,shipper,inquiryId:null|string,messages:[{id,sender:'shipper'|'forwarder',text,at,quoteId?,reservationId?,bookingId?,source:'customer'|'agent'|'system'|'seed'}]}],
  inquiries: [{id,chatId,shipper,volume:number|null,origin:string|null,destination:string|null,status:'open'|'waitlisted'|'quoted'|'reserved'|'booked'|'closed',containerId:null|string,summary,responseDueAt?:string,agentState:'idle'|'working'|'waiting'|'error',waitingReason?:string}],
  containers: [{id,route,origin,destination,capacity,booked,reserved,available,cutoffAt,departureAt,arrivalAt,status:'open'|'closed'|'departed'}],
@@ -56,6 +57,23 @@ ActionResult: `{ok:boolean,message:string,entityId?:string,runId:string,revision
 Estimate timing and cost fields may be null when evidence is unknown. Partial PATCH requests preserve omitted values; they do not convert unknown evidence to zero or epoch dates.
 
 Selected UI page/chat/inquiry and unsent drafts stay in frontend state. No authoritative world localStorage, no createSeed fallback, no fake agent replies. Initial/failed/disconnected states explicit. Scenario identifiers remain competition, recovery, booked, collection-delay, with updated descriptions.
+
+### Read-only orchestration observer
+
+`Live agents` at `#/orchestration` renders the required `WorldSnapshot.orchestration` through `useFreight()` and the existing provider. `useDesk()` supplies connection/errors. It adds no authoritative store, polling loop, business mutation, model prompt or fixture behavior. Internal policy reasons remain internal; they are not copied into customer chat.
+
+Diagram nodes include enquiries whose chat has any message with `source !== 'seed'`, including later live booked outcomes. Seed-only historical commitments remain on Dashboard and are identified as omitted from the diagram. Native Details disclosures retain long waiting reasons, IDs, terms and policy reasons without hiding the restriction target/action.
+
+`ObserverSignal` is a discriminated union. Every variant has `id:string`, `at:string|null` and `observedAt:string`. `at` comes only from an originating persisted Event's simulation timestamp when available; otherwise it is null, never current world time. `observedAt` is immutable persisted creation time in UTC. Return all matching current-run signals ordered by `observedAt`, then deterministic ID.
+
+- `{kind:'event_received',eventKind:string,inquiryId:string|null,status:'queued'|'running'|'done'|'error'}` comes from an actual orchestrator WorkItem with an originating Event. ID is `inbound:<workItem.id>`. It proves inbox receipt, not model review.
+- `{kind:'policy_published',changes:{inquiryId:string,containerId:string|null,action:'wait'|'needs_evidence'|'cleared'}[]}` comes from an actual `policy.published` Event. ID is `policy:<event.id>`. Compare the persisted restriction snapshot with the preceding publication in the current run. Added or changed restriction entries pulse red; cleared entries get neutral feedback. A summary-only publication may have no changes. Current restrictions come from authoritative world policy.
+- `{kind:'notice_sent',inquiryId:string,instruction:string,status:'queued'|'running'|'done'|'error'}` comes only from a non-cancelled enquiry WorkItem whose payload kind is `orchestrator.notice`. ID is `notice:<workItem.id>`. Only this fact creates outbound envelope travel to the exact recipient. Direct customer input is not an orchestrator notice. Instructions are safe addressed operational text, not raw other-customer transcripts or model reasoning.
+
+Initial history is a baseline, not a replay. Later snapshots enqueue each new stable ID once in observation order; WorkItem status changes do not repeat travel. Reset clears playback and baselines the new run. Disconnection cancels motion; reconnect and return from a hidden tab baseline available history without replaying unattended traffic. Reduced motion uses static highlights and text instead of travelling envelopes and rings. Current restrictions and ledger commitments remain visible independently of playback.
+
+Restriction clearance grants nothing and creates no hold. Quotes remain independent, new holds require actual customer consent, existing valid holds remain protected and confirmable, and default holds last five simulation minutes. Nothing selects an A4/B6 winner or delays one handler for a visual. See the [frontend operator steps](../frontend/README.md#live-agents-observer) for observing actual requests in two tabs. Those instructions do not claim a new live-model scenario was exercised.
+
 
 ## Freight service contract used by orchestration
 

@@ -1,6 +1,7 @@
 import Chats from './pages/Chats';
 import Dashboard from './pages/Dashboard';
 import Events from './pages/Events';
+import Orchestration from './pages/Orchestration';
 import { agentLabel, formatTime, scenarioOptions, type Page } from './domain';
 import { useDesk } from './FreightProvider';
 
@@ -8,6 +9,7 @@ const navigation: { page: Page; label: string; path: string }[] = [
   { page: 'dashboard', label: 'Dashboard', path: 'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z' },
   { page: 'chats', label: 'Chats', path: 'M21 11.5a8.5 8.5 0 0 1-8.5 8.5H4l-2 2V11.5A8.5 8.5 0 0 1 10.5 3H13a8 8 0 0 1 8 8.5Z M7 9h9 M7 13h6' },
   { page: 'events', label: 'Events', path: 'M4 7h16 M4 17h16 M8 4v6 M16 14v6' },
+  { page: 'orchestration', label: 'Live agents', path: 'M4 12h6 M14 6h6 M14 18h6 M10 12l4-6 M10 12l4 6 M2 9h4v6H2z M18 3h4v6h-4z M18 15h4v6h-4z' },
 ];
 export default function App() {
   const { state, page, actions, connection, loading, error, actionError } = useDesk();
@@ -33,7 +35,7 @@ export default function App() {
         {(error || connection === 'disconnected') && <section className="connection-notice" role="alert"><p>{error ?? 'Live updates are disconnected. Updates reconnect automatically.'}{state ? ' Showing the last fetched server snapshot; it may be stale.' : ''}</p><button type="button" onClick={() => { void actions.refresh(); }}>Refresh server state</button></section>}
         {actionError && <p className="connection-notice" role="alert">Latest action: {actionError}</p>}
         {state?.agentStatus.lastError && <p className="connection-notice" role="alert">Agent error: {state.agentStatus.lastError}</p>}
-        {state ? page === 'dashboard' ? <Dashboard /> : page === 'chats' ? <Chats /> : <Events /> : <section className="connection-notice" role="status"><h1>Forwarding desk</h1><p>{loading ? 'Loading the server ledger and agent status…' : 'Server state is unavailable. Start the backend and refresh to connect. No local freight data is substituted.'}</p>{!loading && <button type="button" onClick={() => { void actions.refresh(); }}>Retry connection</button>}</section>}
+        {state ? page === 'dashboard' ? <Dashboard /> : page === 'chats' ? <Chats /> : page === 'orchestration' ? <Orchestration /> : <Events /> : <section className="connection-notice" role="status"><h1>Forwarding desk</h1><p>{loading ? 'Loading the server ledger and agent status…' : 'Server state is unavailable. Start the backend and refresh to connect. No local freight data is substituted.'}</p>{!loading && <button type="button" onClick={() => { void actions.refresh(); }}>Retry connection</button>}</section>}
       </main>
       <footer className="workspace-footer"><span>Starting scenario: {state ? scenarioOptions.find(s => s.id === state.scenarioId)?.label : 'Waiting for server'}</span><span>Server ledger · reset in Events</span></footer>
     </div>

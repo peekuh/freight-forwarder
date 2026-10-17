@@ -1,4 +1,4 @@
-export type Page = 'dashboard' | 'chats' | 'events';
+export type Page = 'dashboard' | 'chats' | 'events' | 'orchestration';
 export type ScenarioId = 'competition' | 'recovery' | 'booked' | 'collection-delay';
 export type InquiryStatus = 'open' | 'waitlisted' | 'quoted' | 'reserved' | 'booked' | 'closed';
 export type Source = 'customer' | 'agent' | 'system' | 'seed';
@@ -11,7 +11,22 @@ export interface Reservation { id: string; quoteId: string; inquiryId: string; c
 export interface Booking { id: string; inquiryId: string | null; shipper: string; containerId: string; volume: number; priceMinor: number; status: 'confirmed' | 'cancelled'; quoteId?: string; reservationId?: string }
 export interface Estimate { id: string; inquiryId: string; containerId: string; status: 'provisional' | 'confirmed' | 'unavailable'; warehouseArrivalAt: string | null; confirmByAt: string | null; collectionMinor: number | null; handlingMinor: number | null; otherMinor: number | null; revision: number }
 export interface Activity { id: string; inquiryId: string | null; containerId?: string; at: string; kind: 'evidence' | 'decision' | 'action'; title: string; detail: string; source: 'seed' | 'system' | 'agent' | 'operator' }
-export interface WorldSnapshot { runId: string; revision: number; allocationRevision: number; scenarioId: ScenarioId; now: string; agentStatus: { configured: boolean; workerOnline: boolean; model: string; lastError: string | null }; chats: Chat[]; inquiries: Inquiry[]; containers: Container[]; quotes: Quote[]; reservations: Reservation[]; bookings: Booking[]; estimates: Estimate[]; activities: Activity[] }
+export type ObserverSignal = {
+  id: string;
+  at: string | null;
+  observedAt: string;
+} & (
+  | { kind: 'event_received'; eventKind: string; inquiryId: string | null; status: 'queued' | 'running' | 'done' | 'error' }
+  | { kind: 'policy_published'; changes: { inquiryId: string; containerId: string | null; action: 'wait' | 'needs_evidence' | 'cleared' }[] }
+  | { kind: 'notice_sent'; inquiryId: string; instruction: string; status: 'queued' | 'running' | 'done' | 'error' }
+);
+export interface ObserverSnapshot {
+  status: 'idle' | 'working' | 'waiting' | 'error' | 'cancelled' | 'not_started';
+  waitingReason: string | null;
+  restrictions: { inquiryId: string; containerId: string | null; action: 'wait' | 'needs_evidence'; reason: string }[];
+  signals: ObserverSignal[];
+}
+export interface WorldSnapshot { runId: string; revision: number; allocationRevision: number; scenarioId: ScenarioId; now: string; agentStatus: { configured: boolean; workerOnline: boolean; model: string; lastError: string | null }; orchestration: ObserverSnapshot; chats: Chat[]; inquiries: Inquiry[]; containers: Container[]; quotes: Quote[]; reservations: Reservation[]; bookings: Booking[]; estimates: Estimate[]; activities: Activity[] }
 export interface FreightState extends Omit<WorldSnapshot, 'chats'> { page: Page; chats: (Chat & { draft: string })[]; selectedChatId: string | null; selectedInquiryId: string | null }
 export interface ActionResult { ok: boolean; message: string; entityId?: string; runId?: string; revision?: number; code?: string }
 export const DEFAULT_HOLD_MINUTES = 5;

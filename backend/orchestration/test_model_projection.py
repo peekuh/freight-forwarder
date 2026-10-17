@@ -34,10 +34,13 @@ class ModelInputProjectionTests(DomainHelpers, TestCase):
                 services.receive_message(self.run, live.chat_id, customer_text, command_id())
                 detail = f"Customer supplied an ordinary operational note mentioning {scenario}."
                 activity = services.record_progress(self.run, live.id, "Operational evidence", detail, "evidence")
+                allocator_session = session_for(self.world.run_id)
+                historical_session = session_for(self.world.run_id, historical_quote.inquiry_id)
+                own_session = session_for(self.world.run_id, live.id)
                 raw = services.snapshot()
-                allocator = load_agent_context(session_for(self.world.run_id), {})["current_context"]
-                historical = load_agent_context(session_for(self.world.run_id, historical_quote.inquiry_id), {})["current_context"]
-                own = load_agent_context(session_for(self.world.run_id, live.id), {})["current_context"]
+                allocator = load_agent_context(allocator_session, {})["current_context"]
+                historical = load_agent_context(historical_session, {})["current_context"]
+                own = load_agent_context(own_session, {})["current_context"]
 
                 self.assertEqual(raw["scenarioId"], scenario)
                 self.assertEqual(allocator["containers"], raw["containers"])
