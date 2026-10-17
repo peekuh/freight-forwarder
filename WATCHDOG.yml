@@ -30,3 +30,4 @@ advisors:
       
       /home/peek/Desktop/freight-forwarder/docs/freight-forwarder-demo-world.md
       /home/peek/Desktop/freight-forwarder/docs/freight-forwarder-component-plan.md
+    enabled: false
