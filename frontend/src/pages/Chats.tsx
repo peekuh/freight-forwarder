@@ -113,6 +113,9 @@ export default function Chats() {
   const messageHistoryRef = useRef<{ scope: string; ids: Set<string> } | null>(null);
   const [showConversations, setShowConversations] = useState(false);
   const [savedNotice, setSavedNotice] = useState<{ chatId: string; message: string } | null>(null);
+  const [copyNotice, setCopyNotice] = useState<{ scope: string; text: string } | null>(null);
+  const chatScope = `${state.runId}:${selected?.id ?? ''}`;
+  const currentCopyNotice = copyNotice?.scope === chatScope ? copyNotice.text : null;
   const messageCount = selected?.messages.length ?? 0;
   const inquiry = state.inquiries.find(item => item.id === selected?.inquiryId);
   const sending = !!pending[`message:${selected?.id}`];
@@ -153,6 +156,17 @@ export default function Chats() {
     const chatId = selected.id;
     const result = await actions.sendMessage(chatId);
     setSavedNotice({ chatId, message: result.message });
+  };
+
+  const copyChatId = async () => {
+    if (!selected) return;
+    const scope = chatScope;
+    try {
+      await navigator.clipboard.writeText(selected.id);
+      setCopyNotice({ scope, text: 'Copied' });
+    } catch {
+      setCopyNotice({ scope, text: 'Could not copy. Select the chat ID and copy it manually.' });
+    }
   };
 
   const select = (id: string) => {
@@ -212,6 +226,12 @@ export default function Chats() {
               <div>
                 <h2 id="chats-selected-title">{selected.shipper}</h2>
                 <p>{chatState(selected, state)}</p>
+                <div className="chats-chat-id">
+                  <span>Chat ID</span>
+                  <code>{selected.id}</code>
+                  <button type="button" onClick={() => { void copyChatId(); }}>Copy chat ID</button>
+                  <span role="status">{currentCopyNotice}</span>
+                </div>
               </div>
               <span className="chats-disconnected" role="status">{!state.agentStatus.configured || !state.agentStatus.workerOnline ? agentLabel(state.agentStatus) : inquiry?.agentState === 'working' ? 'Agent working' : inquiry?.agentState === 'error' ? 'Enquiry agent error' : inquiry?.agentState === 'waiting' ? 'Agent waiting' : inquiry ? 'Enquiry agent idle' : agentLabel(state.agentStatus)}</span>
             </header>
