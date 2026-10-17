@@ -1,3 +1,4 @@
+import { useRef } from 'react';
 import { useFreight } from '../FreightProvider';
 import { capacityFor, formatMoney, formatTime, laneLabel, sourceLabel, type Inquiry, type InquiryStatus } from '../domain';
 import './Dashboard.css';
@@ -14,6 +15,11 @@ const volume = (value: number) => `${value.toLocaleString('en-US', { maximumFrac
 
 export default function Dashboard() {
   const { state, actions } = useFreight();
+  const activityDisclosure = useRef<HTMLDetailsElement>(null);
+  const selectInquiry = (id: string) => {
+    actions.selectInquiry(id);
+    if (activityDisclosure.current) activityDisclosure.current.open = true;
+  };
   const selected = state.inquiries.find((inquiry) => inquiry.id === state.selectedInquiryId) ?? state.inquiries[0];
   const selectedContainer = state.containers.find((container) => container.id === selected?.containerId);
   const activeReservations = state.reservations.filter(reservation => reservation.status === 'active');
@@ -32,6 +38,13 @@ export default function Dashboard() {
     ).reverse().sort((a, b) => new Date(b.at).getTime() - new Date(a.at).getTime());
   };
   const activities = selected ? inquiryActivities(selected) : [];
+  const agentStatus = selected
+    ? selected.agentState === 'working' ? 'Agent working on this enquiry.'
+      : selected.agentState === 'error' ? 'Enquiry agent error. See the recorded activity and model status.'
+      : selected.agentState === 'waiting' ? `Agent waiting: ${selected.waitingReason ?? 'new evidence needed.'}`
+      : 'Enquiry agent idle.'
+    : 'Select an enquiry to inspect its current facts and recorded activity.';
+  const reviewStatus = state.reviewRequired ? 'Shared allocation review is pending; existing commitments remain valid.' : '';
   let conclusion = selected?.summary ?? '';
   if (confirmedBookings.length > 0) {
     conclusion = `${volume(confirmedBookings.reduce((total, booking) => total + booking.volume, 0))} confirmed. This capacity remains booked after the original hold deadline.`;
@@ -104,8 +117,8 @@ export default function Dashboard() {
                 const latest = inquiryActivities(inquiry)[0];
                 const latestMessage = state.chats.find((chat) => chat.id === inquiry.chatId)?.messages.at(-1);
                 return (
-                  <tr key={inquiry.id} className={selected?.id === inquiry.id ? 'dashboard-row-selected' : ''} onClick={() => actions.selectInquiry(inquiry.id)}>
-                    <th scope="row"><button type="button" className="dashboard-shipper-select" aria-pressed={selected?.id === inquiry.id} aria-controls="dashboard-activity" onClick={(event) => { event.stopPropagation(); actions.selectInquiry(inquiry.id); }}>{inquiry.shipper}</button></th>
+                  <tr key={inquiry.id} className={selected?.id === inquiry.id ? 'dashboard-row-selected' : ''} onClick={() => selectInquiry(inquiry.id)}>
+                    <th scope="row"><button type="button" className="dashboard-shipper-select" aria-pressed={selected?.id === inquiry.id} aria-controls="dashboard-activity" onClick={(event) => { event.stopPropagation(); selectInquiry(inquiry.id); }}>{inquiry.shipper}</button></th>
                     <td data-label="Volume">{inquiry.volume === null ? <span className="dashboard-unknown">Unknown</span> : volume(inquiry.volume)}</td>
                     <td data-label="State"><span className={`dashboard-inquiry-status dashboard-status-${inquiry.status}`}>{statusLabels[inquiry.status]}</span></td>
                     <td data-label="Container">{inquiry.containerId ?? 'Unassigned'}</td>
@@ -117,8 +130,17 @@ export default function Dashboard() {
           ) : <div className="dashboard-empty"><h3>No enquiries yet</h3><p>Create a chat and send a request. The agent will interpret the shipment details and ask about missing evidence.</p><button type="button" onClick={() => actions.navigate('chats')}>Go to chats</button></div>}
         </section>
 
-        <section className="dashboard-activity" id="dashboard-activity" aria-labelledby="dashboard-activity-title">
-          <div className="dashboard-section-heading"><h2 id="dashboard-activity-title">Evidence & activity</h2></div>
+        <details className="dashboard-activity" id="dashboard-activity" key={state.runId} ref={activityDisclosure}>
+          <summary className="dashboard-activity-summary">
+            <h2 className="dashboard-activity-title" id="dashboard-activity-title">Evidence & activity<svg className="dashboard-disclosure-chevron" viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="m6 8 4 4 4-4" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" /></svg></h2>
+            {selected && <>
+              <span className="dashboard-summary-shipper">{selected.shipper} · {statusLabels[selected.status]}</span>
+              <span className="dashboard-summary-counts">{selectedQuotes.length} {selectedQuotes.length === 1 ? 'quote' : 'quotes'} · {selectedReservationHistory.length} {selectedReservationHistory.length === 1 ? 'reservation' : 'reservations'} · {selectedEstimates.length} {selectedEstimates.length === 1 ? 'estimate' : 'estimates'} · {activities.length} {activities.length === 1 ? 'activity entry' : 'activity entries'}</span>
+            </>}
+            <span className={`dashboard-summary-status${selected?.agentState === 'error' ? ' dashboard-summary-error' : ''}`} role="status">{agentStatus}</span>
+            {reviewStatus && <span className="dashboard-summary-review">{reviewStatus}</span>}
+          </summary>
+          <div className="dashboard-activity-body" role="region" aria-labelledby="dashboard-activity-title" tabIndex={0} key={selected?.id}>
           {selected ? (
             <>
               <div className="dashboard-selected-heading"><h3>{selected.shipper}</h3><button type="button" onClick={() => { actions.selectChat(selected.chatId); actions.navigate('chats'); }}>Open chat <svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><path d="M4 10h12m-5-5 5 5-5 5" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" /></svg></button></div>
@@ -130,11 +152,12 @@ export default function Dashboard() {
                 const pastCutoff = container && estimate.warehouseArrivalAt !== null && new Date(estimate.warehouseArrivalAt).getTime() > new Date(container.cutoffAt).getTime();
                 return <div className="dashboard-estimate" key={estimate.id}><strong>{estimate.containerId} · {estimate.status}</strong><p>Warehouse arrival: {formatTime(estimate.warehouseArrivalAt)}</p><p>Confirmation due: {formatTime(estimate.confirmByAt)}</p>{pastCutoff && <p className="dashboard-evidence-warning">Arrival is after the current warehouse cutoff.</p>}</div>;
               })}</div>}
-              <p className="dashboard-local-notice" role="status">{selected.agentState === 'working' ? 'Agent working on this enquiry.' : selected.agentState === 'error' ? 'Enquiry agent error. See the recorded activity and model status.' : selected.agentState === 'waiting' ? selected.waitingReason ?? 'Agent waiting for new evidence.' : 'Enquiry agent idle.'}{state.reviewRequired ? ' Shared allocation review is pending; existing commitments remain valid.' : ''}</p>
+              <p className="dashboard-local-notice">{agentStatus}{reviewStatus ? ` ${reviewStatus}` : ''}</p>
               {activities.length > 0 ? <ol className="dashboard-timeline">{activities.map(activity => <li key={activity.id}><div className="dashboard-activity-meta"><span className={activity.source === 'seed' ? 'dashboard-source-seed' : 'dashboard-source-live'}>{sourceLabel(activity.source)}</span><span>{activity.kind}</span></div><h4>{activity.title}</h4><p>{activity.detail}</p><time dateTime={activity.at}>{formatTime(activity.at)}</time>{activity.inquiryId !== selected.id && <span className="dashboard-global-event">{activity.containerId ? `${activity.containerId} shared-container event` : 'Shared world event'}</span>}</li>)}</ol> : <div className="dashboard-empty dashboard-empty-activity"><h4>No recorded activity</h4><p>Agent progress and changed evidence will appear here when recorded by the server.</p></div>}
             </>
           ) : <div className="dashboard-empty"><p>Select an enquiry to inspect its current facts and recorded activity.</p></div>}
-        </section>
+          </div>
+        </details>
       </div>
     </div>
   );

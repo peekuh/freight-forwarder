@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { useFreight } from '../FreightProvider';
-import { agentLabel, formatMoney, formatTime, laneLabel, sourceLabel, type Chat, type FreightState, type Quote, type Reservation } from '../domain';
+import { agentLabel, formatMoney, formatTime, laneLabel, sourceLabel, type Booking, type Chat, type FreightState, type Message, type Quote, type Reservation } from '../domain';
 import './Chats.css';
 
 function chatState(chat: Chat, state: FreightState) {
@@ -14,36 +14,95 @@ function chatState(chat: Chat, state: FreightState) {
   return 'Open enquiry · no space held';
 }
 
+type RecordMessage =
+  | { kind: 'quote'; quote: Quote }
+  | { kind: 'reservation'; quote: Quote; reservation: Reservation; booking: Booking | undefined }
+  | { kind: 'booking'; quote: Quote; booking: Booking; reservation: Reservation | undefined };
+
+function resolveRecordMessage(message: Message, chat: Chat, state: FreightState): RecordMessage | undefined {
+  if (message.sender !== 'forwarder') return undefined;
+  const booking = message.bookingId
+    ? state.bookings.find(item => item.id === message.bookingId && item.inquiryId === chat.inquiryId)
+    : undefined;
+  if (message.bookingId && !booking) return undefined;
+  const reservationId = message.reservationId ?? booking?.reservationId;
+  const reservation = reservationId
+    ? state.reservations.find(item => item.id === reservationId && item.chatId === chat.id && item.inquiryId === chat.inquiryId)
+    : undefined;
+  if (reservationId && !reservation) return undefined;
+  const quoteId = message.quoteId ?? reservation?.quoteId ?? booking?.quoteId;
+  const quote = quoteId
+    ? state.quotes.find(item => item.id === quoteId && item.chatId === chat.id && item.inquiryId === chat.inquiryId)
+    : undefined;
+  if (!quote || (reservation && (reservation.quoteId !== quote.id || reservation.containerId !== quote.containerId))) return undefined;
+  if (booking && (booking.quoteId !== quote.id || booking.containerId !== quote.containerId || (reservation && booking.reservationId !== reservation.id))) return undefined;
+
+  if (message.reservationId && reservation) return { kind: 'reservation', quote, reservation, booking };
+  if (booking) return { kind: 'booking', quote, booking, reservation };
+  if (reservation) return { kind: 'reservation', quote, reservation, booking };
+  return { kind: 'quote', quote };
+}
+
+function QuoteTerms({ quote }: { quote: Quote }) {
+  return <>
+    <dl className="chats-offer-facts">
+      <div><dt>Total price</dt><dd>{formatMoney(quote.priceMinor)}</dd></div>
+      <div><dt>Shipment volume</dt><dd>{quote.volume} m³ · {quote.containerId}</dd></div>
+      <div><dt>Lane</dt><dd>{laneLabel(quote)}</dd></div>
+      <div><dt>Departure</dt><dd>{formatTime(quote.departureAt)}</dd></div>
+      <div><dt>Destination warehouse arrival</dt><dd>{formatTime(quote.arrivalAt)}</dd></div>
+      <div className="chats-offer-expiry"><dt>Quoted price valid until</dt><dd>{formatTime(quote.validUntil)}</dd></div>
+    </dl>
+    <p><strong>Service:</strong> collection and consolidation at {quote.origin.trim() || 'an unknown origin'}, with transport to {quote.destination.trim() || 'an unknown destination'} warehouse. Arrival is estimated warehouse delivery, not port arrival.</p>
+    <p><strong>Not included:</strong> customs, duties, insurance or last-mile delivery.</p>
+  </>;
+}
+
 function QuoteMessage({ quote }: { quote: Quote }) {
   return (
     <section className="chats-offer chats-offer--inactive" aria-label={`Quote ${quote.id}`}>
       <div className="chats-offer-heading"><h3>Quote {quote.id}</h3><span className="chats-state chats-state--inactive">{quote.status === 'sent' ? 'Price quote · no hold' : quote.status}</span></div>
-      <dl className="chats-offer-facts">
-        <div><dt>Total price</dt><dd>{formatMoney(quote.priceMinor)}</dd></div>
-        <div><dt>Shipment volume</dt><dd>{quote.volume} m³ · {quote.containerId}</dd></div>
-        <div><dt>Lane</dt><dd>{laneLabel(quote)}</dd></div>
-        <div><dt>Departure</dt><dd>{formatTime(quote.departureAt)}</dd></div>
-        <div><dt>Destination warehouse arrival</dt><dd>{formatTime(quote.arrivalAt)}</dd></div>
-        <div className="chats-offer-expiry"><dt>Price valid until</dt><dd>{formatTime(quote.validUntil)}</dd></div>
-      </dl>
-      <p className="chats-offer-state-note">A quote alone does not hold space or confirm a booking. Space remains subject to availability.</p>
-      <p><strong>Service:</strong> collection and consolidation at {quote.origin.trim() || 'an unknown origin'}, with transport to {quote.destination.trim() || 'an unknown destination'} warehouse. Arrival is estimated warehouse delivery, not port arrival.</p>
-      <p><strong>Not included:</strong> customs, duties, insurance or last-mile delivery.</p>
+      <QuoteTerms quote={quote} />
+      <p className="chats-offer-state-note">A quote alone does not hold space or confirm a booking. Space remains subject to availability. A reservation requires confirmed collection evidence.</p>
     </section>
   );
 }
 
-function ReservationMessage({ reservation, state }: { reservation: Reservation; state: FreightState }) {
-  const booking = state.bookings.find(item => item.reservationId === reservation.id);
+function ReservationMessage({ reservation, quote, booking }: { reservation: Reservation; quote: Quote; booking: Booking | undefined }) {
   const active = reservation.status === 'active';
-  const label = booking?.status === 'confirmed' ? 'Booking confirmed' : booking?.status === 'cancelled' ? 'Booking cancelled' : active ? 'Capacity reserved' : `Reservation ${reservation.status}`;
-  return <section className={`chats-offer chats-offer--${active ? 'reserved' : booking?.status === 'confirmed' ? 'booked' : 'inactive'}`} aria-label={`Reservation ${reservation.id}`}>
-    <div className="chats-offer-heading"><h3>Reservation {reservation.id}</h3><span className={`chats-state chats-state--${active ? 'reserved' : 'inactive'}`}>{label}</span></div>
-    <p>{reservation.volume} m³ on {reservation.containerId} · quote {reservation.quoteId}</p>
+  return <section className={`chats-offer chats-offer--${active ? 'reserved' : 'inactive'}`} aria-label={`Reservation ${reservation.id}`}>
+    <div className="chats-offer-heading"><h3>Reservation {reservation.id}</h3><span className={`chats-state chats-state--${booking?.status === 'confirmed' ? 'booked' : active ? 'reserved' : 'inactive'}`}>{booking ? `Current booking: ${booking.status}` : active ? 'Capacity reserved' : `Reservation ${reservation.status}`}</span></div>
+    <QuoteTerms quote={quote} />
+    <p>Quote {quote.id}</p>
     <p>Hold deadline: <time dateTime={reservation.expiresAt}>{formatTime(reservation.expiresAt)}</time></p>
     <p className="chats-offer-instruction">{active ? `Reply “Accept ${reservation.id}” before the deadline to accept the quoted terms. Only a server booking confirmation establishes a booking.` : 'Historical hold. It does not currently reserve additional capacity.'}</p>
-    {booking && <p>Booking {booking.id} · {booking.status}</p>}
+    {booking && <p className="chats-offer-state-note">Booking {booking.id} · currently {booking.status}. {booking.status === 'confirmed' ? 'Your shipment is booked. No further acceptance is required.' : 'The booked space has been released.'}</p>}
   </section>;
+}
+
+function BookingMessage({ booking, quote, reservation }: { booking: Booking; quote: Quote; reservation: Reservation | undefined }) {
+  const confirmed = booking.status === 'confirmed';
+  return <section className={`chats-offer chats-offer--${confirmed ? 'booked' : 'inactive'}`} aria-label={`Booking ${booking.id}`}>
+    <div className="chats-offer-heading"><h3>Booking {booking.id}</h3><span className={`chats-state chats-state--${confirmed ? 'booked' : 'inactive'}`}>{confirmed ? 'Booking confirmed' : 'Booking cancelled'}</span></div>
+    <QuoteTerms quote={quote} />
+    <p>Quote {quote.id}{reservation && ` · reservation ${reservation.id}`}</p>
+    {reservation && <p>Original hold deadline: <time dateTime={reservation.expiresAt}>{formatTime(reservation.expiresAt)}</time></p>}
+    <p className="chats-offer-state-note">{confirmed ? 'Your shipment is booked. The reservation has been converted, not held as additional capacity. No further acceptance is required.' : 'This booking is cancelled. Its booked space has been released.'}</p>
+  </section>;
+}
+
+function MessageBody({ message, chat, state }: { message: Message; chat: Chat; state: FreightState }) {
+  const record = resolveRecordMessage(message, chat, state);
+  if (!record) return <p className="chats-message-text">{message.text}</p>;
+  return <>
+    {record.kind === 'quote' ? <QuoteMessage quote={record.quote} />
+      : record.kind === 'reservation' ? <ReservationMessage quote={record.quote} reservation={record.reservation} booking={record.booking} />
+        : <BookingMessage quote={record.quote} booking={record.booking} reservation={record.reservation} />}
+    <details className="chats-original-message">
+      <summary>Original message</summary>
+      <p className="chats-message-text">{message.text}</p>
+    </details>
+  </>;
 }
 
 export default function Chats() {
@@ -166,8 +225,6 @@ export default function Chats() {
               ) : (
                 <ol className="chats-messages">
                   {selected.messages.map((message) => {
-                    const quote = message.quoteId ? state.quotes.find(item => item.id === message.quoteId && item.chatId === selected.id) : undefined;
-                    const reservation = message.reservationId ? state.reservations.find(item => item.id === message.reservationId && item.chatId === selected.id) : undefined;
                     return (
                       <li key={message.id} data-message-id={message.id} className={`chats-message chats-message--${message.sender}`}>
                         <div className="chats-message-meta">
@@ -176,9 +233,7 @@ export default function Chats() {
                           <time dateTime={message.at}>{formatTime(message.at)}</time>
                         </div>
                         <div className="chats-message-body">
-                          <p className="chats-message-text">{message.text}</p>
-                          {quote && <QuoteMessage quote={quote} />}
-                          {reservation && <ReservationMessage reservation={reservation} state={state} />}
+                          <MessageBody message={message} chat={selected} state={state} />
                         </div>
                       </li>
                     );
