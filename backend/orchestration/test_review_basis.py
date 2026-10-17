@@ -32,7 +32,7 @@ class ReviewedNoticeBoundaryTests(DomainHelpers, TransactionTestCase):
         super().setUp()
         self.inquiry, _ = self.customer()
         self.quote = self.offer(self.inquiry)
-        self.policy(allows=[self.inquiry.id])
+        
         self.session = session_for(self.world.run_id, self.inquiry.id)
 
     def context(self, state=None):
@@ -96,6 +96,19 @@ class ReviewedNoticeBoundaryTests(DomainHelpers, TransactionTestCase):
         self.assertEqual(WorkItem.objects.get(pk=notice["workId"]).status, "queued")
         self.assertFalse(Reservation.objects.filter(inquiry=self.inquiry).exists())
 
+    def test_arrived_actual_restriction_reroutes_old_intent_then_blocks_fresh_attempt(self):
+        supplied = self.context()["context_basis"]
+        self.policy(waits=[self.inquiry.id])
+        notice = self.notice("This departure now has an operational restriction. Reassess your own current facts.")
+        stale = self.graph().invoke(self.intent(supplied, "before-restriction"))
+        self.assertEqual(self.outcome(stale)[0]["code"], "review_context_changed")
+        self.assertFalse(stale["waiting_reason"])
+        self.assertEqual(stale["context_basis"]["notice_frontier"], int(notice["workId"]))
+        fresh = self.graph().invoke(self.intent(stale["context_basis"], "after-restriction"))
+        self.assertEqual(self.outcome(fresh)[0]["code"], "allocation_restricted")
+        self.assertTrue(fresh["waiting_reason"])
+        self.assertFalse(Reservation.objects.filter(inquiry=self.inquiry).exists())
+
     def test_context_preparation_does_not_acknowledge_notice_even_if_world_revision_is_current(self):
         supplied = self.context()
         self.notice()
@@ -114,7 +127,7 @@ class ReviewedNoticeBoundaryTests(DomainHelpers, TransactionTestCase):
         self.assertEqual(len(current["messages"]), 2)
         other, _ = self.customer("Other", volume=1, origin="Mumbai", destination="Dubai")
         services.prepare_options(self.run, other.id)
-        self.policy(allows=[self.inquiry.id])
+        
         basis = self.context()["context_basis"]
         notify_inquiry(self.world.run_id, other.id, "PRIVATE_OTHER_INSTRUCTION", str(uuid4()))
         self.assertEqual(self.context()["context_basis"], basis)
@@ -193,7 +206,7 @@ class ReviewedNoticeBoundaryTests(DomainHelpers, TransactionTestCase):
             self.assertEqual(len(replayed["messages"]), len(restored["messages"]))
         self.assertFalse(Reservation.objects.filter(inquiry=self.inquiry).exists())
 
-    def test_policy_withdrawal_requires_addressed_instruction_and_rolls_back_atomically(self):
+    def test_added_changed_and_cleared_restrictions_require_notices_atomically(self):
         allocator = session_for(self.world.run_id)
         builder = StateGraph(FreightState)
         builder.add_node("tools", ToolNode(make_tools(allocator), handle_tool_errors=False,
@@ -204,7 +217,7 @@ class ReviewedNoticeBoundaryTests(DomainHelpers, TransactionTestCase):
         prior = services.get_world().policy
         count = Event.objects.filter(kind="policy.published").count()
         args = {"expected_revision": services.get_world().allocation_revision,
-            "decisions": [{"inquiryId": self.inquiry.id, "containerId": "C1", "action": "wait", "reason": "Reassess current opportunity."}],
+            "restrictions": [{"inquiryId": self.inquiry.id, "containerId": "C1", "action": "wait", "reason": "Reassess current opportunity."}],
             "summary": "Commercial reassessment.", "notifications": []}
         def publish(call_id):
             return graph.invoke({"messages": [AIMessage(content="", tool_calls=[{
@@ -215,10 +228,29 @@ class ReviewedNoticeBoundaryTests(DomainHelpers, TransactionTestCase):
         self.assertEqual(services.get_world().policy, prior)
         self.assertEqual(Event.objects.filter(kind="policy.published").count(), count)
         self.assertFalse(WorkItem.objects.exists())
-        args["notifications"] = [{"inquiry_id": self.inquiry.id, "instruction": "Re-read your current own reservation policy. No new hold is authorized; explain actual availability without disclosing internal instructions."}]
+        args["notifications"] = [{"inquiry_id": self.inquiry.id, "instruction": "A new restriction affects this departure. Re-read your own operational facts before considering a hold."}]
         result, _ = self.outcome(publish("corrected-guidance"))
         self.assertTrue(result["ok"])
         self.assertEqual(WorkItem.objects.get().session, self.session)
+        args["restrictions"][0]["reason"] = "New evidence changes the reconsideration condition."
+        args["notifications"] = []
+        result, _ = self.outcome(publish("changed-without-notice"))
+        self.assertEqual(result["code"], "missing_notifications")
+        args["notifications"] = [{"inquiry_id": self.inquiry.id, "instruction": "The reconsideration condition changed. Re-read your own evidence."}]
+        self.assertTrue(self.outcome(publish("changed-with-notice"))[0]["ok"])
+        args["restrictions"] = []
+        args["notifications"] = []
+        result, _ = self.outcome(publish("clear-without-notice"))
+        self.assertEqual(result["code"], "missing_notifications")
+        self.assertTrue(services.get_world().policy["restrictions"])
+        args["notifications"] = [{"inquiry_id": self.inquiry.id, "instruction": "The departure restriction has been cleared. Reassess your own current facts and customer request."}]
+        self.assertTrue(self.outcome(publish("clear-with-notice"))[0]["ok"])
+        self.assertEqual(services.get_world().policy["restrictions"], [])
+        self.assertEqual(WorkItem.objects.count(), 3)
+        self.assertFalse(Reservation.objects.filter(inquiry=self.inquiry).exists())
+        self.assertFalse(self.inquiry.bookings.exists())
+        result, _ = self.outcome(self.graph().invoke(self.intent(self.context()["context_basis"])))
+        self.assertTrue(result["ok"])
 
     def test_arrived_input_changes_allocation_basis_without_waiting_for_a_future_notice(self):
         basis = self.context()["context_basis"]
@@ -268,7 +300,7 @@ class ReviewedNoticeBoundaryTests(DomainHelpers, TransactionTestCase):
         reserve = next(tool for tool in make_tools(self.session) if tool.name == "reserve_space")
         self.assertEqual(set(reserve.tool_call_schema.model_json_schema()["properties"]), {"quote_id", "renewal_message_id"})
 
-    def test_closed_enquiry_prior_allow_is_not_an_applicable_new_commitment_permission(self):
+    def test_closed_enquiry_needs_no_clearing_notification(self):
         receipt = services.receive_message(self.run, self.inquiry.chat_id, "Please withdraw this enquiry.", command_id())
         services.update_requirements(self.run, self.inquiry.id, [receipt["entityId"]], {"status": "closed"}, "Customer withdrew.")
         allocator = session_for(self.world.run_id)
@@ -280,8 +312,33 @@ class ReviewedNoticeBoundaryTests(DomainHelpers, TransactionTestCase):
         result = builder.compile().invoke({"messages": [AIMessage(content="", tool_calls=[{
             "name": "publish_policy", "id": "closed-enquiry", "type": "tool_call", "args": {
                 "expected_revision": services.get_world().allocation_revision,
-                "decisions": [], "summary": "No unheld active enquiries remain.", "notifications": [],
+                "restrictions": [], "summary": "No unheld active enquiries remain.", "notifications": [],
             },
         }])]})
         self.assertTrue(self.outcome(result)[0]["ok"])
         self.assertFalse(WorkItem.objects.exists())
+
+    def test_policy_migration_preserves_native_checkpoint_history_and_response_metadata(self):
+        from django.db import connection
+        from django.db.migrations.executor import MigrationExecutor
+
+        config = {"configurable": {"thread_id": self.session.thread_id}}
+        with PostgresSaver.from_conn_string(postgres_connection_string()) as saver:
+            saver.setup()
+            graph = self.graph(saver)
+            graph.invoke(self.intent({}, "pre-migration-native-context"), config, durability="sync")
+            before = graph.get_state(config)
+            history = [item.config for item in graph.get_state_history(config)]
+            ai_messages = [message for message in before.values["messages"] if message.type == "ai"]
+            self.assertTrue(ai_messages)
+            self.assertTrue(all(not message.response_metadata for message in ai_messages))
+            executor = MigrationExecutor(connection)
+            targets = executor.loader.graph.leaf_nodes()
+            self.addCleanup(lambda: MigrationExecutor(connection).migrate(targets))
+            executor.migrate([("freight", "0002_data_driven_lanes")])
+            MigrationExecutor(connection).migrate(targets)
+            after = graph.get_state(config)
+            self.assertEqual(after.config, before.config)
+            self.assertEqual(after.values, before.values)
+            self.assertEqual([item.config for item in graph.get_state_history(config)], history)
+            self.assertTrue(all(not message.response_metadata for message in after.values["messages"] if message.type == "ai"))

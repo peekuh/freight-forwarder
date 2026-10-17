@@ -45,7 +45,7 @@ class OperationalNoticeTests(DomainHelpers, TransactionTestCase):
         )
         outcome = self.invoke_tool(session_for(self.world.run_id), "publish_policy", {
             "expected_revision": services.get_world().allocation_revision,
-            "decisions": [{"inquiryId": inquiry.id, "containerId": "C1", "action": "wait", "reason": private_reason}],
+            "restrictions": [{"inquiryId": inquiry.id, "containerId": "C1", "action": "wait", "reason": private_reason}],
             "summary": private_reason,
             "notifications": [{"inquiry_id": inquiry.id, "instruction": instruction}],
         }, "confirmation-policy")
@@ -56,7 +56,7 @@ class OperationalNoticeTests(DomainHelpers, TransactionTestCase):
         self.assertIn("prepare_options", delivery["instruction"])
         self.assertNotIn(private_reason, json.dumps(delivery))
         self.assertIn(private_reason, json.dumps(services.get_agent_context(self.run)["policy"]))
-        self.assertFalse(services.get_agent_context(self.run, inquiry.id)["policy"]["decisions"][0]["eligible"])
+        self.assertEqual(services.get_agent_context(self.run, inquiry.id)["policy"]["restrictions"][0]["action"], "wait")
 
         # Refresh remains a handler operation and must run even while its hold is forbidden.
         refreshed = self.invoke_tool(work.session, "prepare_options", {}, "refresh-confirmed-evidence")
@@ -64,7 +64,7 @@ class OperationalNoticeTests(DomainHelpers, TransactionTestCase):
         proposal = Proposal.objects.get(inquiry=inquiry, container_id="C1")
         self.assertEqual(proposal.estimate_revision, estimate.revision)
         self.assertFalse(services.get_agent_context(self.run)["outstandingAssessments"])
-        self.assertTrue(services.get_world().review_required)
+        self.assertEqual(services.get_world().policy["restrictions"][0]["action"], "wait")
         self.assertFalse(Reservation.objects.filter(inquiry=inquiry).exists())
         self.assertFalse(Booking.objects.filter(inquiry=inquiry).exists())
         self.assertEqual(Quote.objects.get(pk=old_quote["id"]).estimate_revision, old_revision)
@@ -104,7 +104,7 @@ class OperationalNoticeTests(DomainHelpers, TransactionTestCase):
         builder.add_edge("tools", END)
         args = {
             "expected_revision": services.get_world().allocation_revision,
-            "decisions": [{"inquiryId": inquiry.id, "action": "wait", "reason": "Await provider evidence.", "conditions": ["Provider confirms."]}],
+            "restrictions": [{"inquiryId": inquiry.id, "action": "wait", "reason": "Await provider evidence.", "conditions": ["Provider confirms."]}],
             "summary": "Evidence pending.",
             "notifications": [{"inquiry_id": inquiry.id, "instruction": "Re-fetch your provider evidence before waiting."}],
         }
@@ -115,9 +115,9 @@ class OperationalNoticeTests(DomainHelpers, TransactionTestCase):
         self.assertEqual(services.get_world().policy, policy_before)
         self.assertFalse(WorkItem.objects.exists())
 
-        del args["decisions"][0]["conditions"]
-        args["decisions"][0]["reason"] = "Await provider confirmation."
+        del args["restrictions"][0]["conditions"]
+        args["restrictions"][0]["reason"] = "Await provider confirmation."
         corrected = self.invoke_tool(session, "publish_policy", args, "corrected-policy")
         self.assertTrue(corrected["ok"])
-        self.assertEqual(services.get_world().policy["decisions"][0]["action"], "wait")
+        self.assertEqual(services.get_world().policy["restrictions"][0]["action"], "wait")
         self.assertEqual(WorkItem.objects.get().session.inquiry_id, inquiry.id)

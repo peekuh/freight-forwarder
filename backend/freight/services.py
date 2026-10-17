@@ -20,8 +20,7 @@ SCENARIOS = ("competition", "recovery", "booked", "collection-delay")
 REFERENCE_RATE = 12500
 MIN_CONTRIBUTION = 10000
 INQUIRY_POLICY_REASONS = {
-    "allow": "Reservation may be attempted for this enquiry, subject to current availability and domain checks.",
-    "wait": "Reservation is not currently authorized for this enquiry.",
+    "wait": "An active operational restriction prevents a new reservation for this enquiry.",
     "needs_evidence": "Shipment or collection evidence needs review before a new reservation.",
 }
 
@@ -112,12 +111,11 @@ def _get(model, world, entity_id):
         raise DomainError("not_found", f"{model.__name__} {entity_id} was not found.", 404)
 
 
-def _change(world, kind, inquiry_id=None, payload=None, review=False):
+def _change(world, kind, inquiry_id=None, payload=None, allocation_changed=False):
     world.revision += 1
-    if review:
+    if allocation_changed:
         world.allocation_revision += 1
-        world.review_required = True
-    world.save(update_fields=["revision", "allocation_revision", "review_required", "now", "policy", "updated_at"])
+    world.save(update_fields=["revision", "allocation_revision", "now", "policy", "updated_at"])
     return Event.objects.create(
         run_id=world.run_id, kind=kind, inquiry_id=inquiry_id,
         payload={**(payload or {}), "at": iso(world.now), "revision": world.revision, "allocationRevision": world.allocation_revision},
@@ -200,7 +198,7 @@ def _expire_holds(world):
             inquiry.save(update_fields=["status", "updated_at"])
         _message(world, inquiry, f"Reservation {reservation.id} expired at {iso(reservation.expires_at)}. No space is now held; quote {reservation.quote_id} remains subject to its validity and availability.", source="system", quote=reservation.quote, reservation=reservation)
         _activity(world, "Reservation expired", f"Hold {reservation.id} released {reservation.volume} m³.", inquiry.id, reservation.container_id, source="system")
-        _change(world, "reservation.expired", inquiry.id, {"reservationId": reservation.id, "containerId": reservation.container_id}, review=True)
+        _change(world, "reservation.expired", inquiry.id, {"reservationId": reservation.id, "containerId": reservation.container_id}, allocation_changed=True)
         expired.append(reservation.id)
     return expired
 
@@ -239,8 +237,8 @@ def receive_message(run_id, chat_id, text, command_id):
     hold = inquiry.reservations.filter(status="active").first()
     current_quote = hold.quote if hold else inquiry.quotes.filter(status="sent").order_by("-issued_at", "-created_at").first()
     message = Message.objects.create(run_id=world.run_id, chat=chat, sender="shipper", text=text.strip(), received_at=world.now, sequence=sequence, reservation=hold, quote=current_quote)
-    _change(world, "message.received", inquiry.id, {"messageId": message.id, "chatId": chat.id, "sequence": sequence, "receivedAt": iso(message.received_at)}, review=True)
-    _activity(world, "Customer input received", "Persisted raw input; allocation review cannot skip it before interpretation.", inquiry.id, kind="evidence", source="system", evidence={"messageId": message.id})
+    _change(world, "message.received", inquiry.id, {"messageId": message.id, "chatId": chat.id, "sequence": sequence, "receivedAt": iso(message.received_at)}, allocation_changed=True)
+    _activity(world, "Customer input received", "Persisted raw input for interpretation by this enquiry's handler.", inquiry.id, kind="evidence", source="system", evidence={"messageId": message.id})
     return _save_receipt(key, _action(world, "Message received; the enquiry agent will process it.", message.id))
 
 
@@ -251,8 +249,8 @@ def update_requirements(run_id, inquiry_id, message_ids, changes, summary, inter
     fields = {"volume": "volume", "origin": "origin", "destination": "destination", "pickupZone": "pickup_zone", "cargoReadyAt": "cargo_ready_at", "latestDeliveryAt": "latest_delivery_at", "responseDueAt": "response_due_at", "budgetMinor": "budget_minor", "waitlistOptIn": "waitlist_opt_in", "status": "status"}
     if not isinstance(changes, dict) or set(changes) - fields.keys():
         raise DomainError("invalid_input", "Unsupported requirement field.", 400)
-    if interpretation not in ("requirements", "quote_acceptance") or (interpretation == "quote_acceptance" and changes):
-        raise DomainError("invalid_input", "Quote acceptance classification must leave the quoted requirements unchanged.", 400)
+    if interpretation not in ("requirements", "quote_acceptance", "renewal_request") or (interpretation == "quote_acceptance" and changes):
+        raise DomainError("invalid_input", "Unsupported intent classification or changed quote-acceptance terms.", 400)
     ids = list(dict.fromkeys(str(value) for value in message_ids))
     if not ids:
         raise DomainError("missing_evidence", "Requirement interpretation must cite customer message IDs.", 400)
@@ -265,6 +263,13 @@ def update_requirements(run_id, inquiry_id, message_ids, changes, summary, inter
         if len({message.quote_id for message in messages}) != 1:
             raise DomainError("invalid_evidence", "Each quote acceptance classification must name one quote's original source.")
     if all(message.processed for message in messages):
+        if interpretation == "renewal_request" and not changes:
+            reclassified = Message.objects.filter(
+                id__in=ids, interpretation__in=["acknowledgement", "requirements"],
+            ).update(interpretation="renewal_request", updated_at=django_timezone.now())
+            if reclassified:
+                _activity(world, "Renewal intent classified", str(summary).strip(), inquiry.id, kind="evidence", evidence={"messageIds": ids})
+                _change(world, "inquiry.updated", inquiry.id, {"messageIds": ids, "intent": "renewal_request"}, allocation_changed=True)
         return {"inquiryId": inquiry.id, "revision": inquiry.revision, "changed": False, "processedMessageIds": ids}
     if any(message.processed for message in messages):
         raise DomainError("already_processed", "Do not combine resolved and pending source messages.")
@@ -306,11 +311,11 @@ def update_requirements(run_id, inquiry_id, message_ids, changes, summary, inter
             inquiry.closed_reason = "customer_withdrawal"
     inquiry.summary = str(summary).strip()
     inquiry.save()
-    resolved_as = "quote_acceptance" if interpretation == "quote_acceptance" else "requirements" if material else "acknowledgement"
+    resolved_as = interpretation if interpretation in ("quote_acceptance", "renewal_request") else "requirements" if material else "acknowledgement"
     Message.objects.filter(id__in=ids).update(processed=True, processed_at=world.now, interpretation=resolved_as, updated_at=django_timezone.now())
     _activity(world, "Requirements updated" if material else "Input interpreted", inquiry.summary or "Customer input acknowledged without changing commercial requirements.", inquiry.id, kind="evidence", evidence={"messageIds": ids, "inquiryRevision": inquiry.revision, "changedFields": material})
     # Resolving raw input changes the reviewed evidence even when its interpretation is no-change.
-    _change(world, "inquiry.updated", inquiry.id, {"messageIds": ids, "inquiryRevision": inquiry.revision, "changedFields": material}, review=True)
+    _change(world, "inquiry.updated", inquiry.id, {"messageIds": ids, "inquiryRevision": inquiry.revision, "changedFields": material}, allocation_changed=True)
     _expire_holds(world)
     return {"inquiryId": inquiry.id, "revision": inquiry.revision, "changed": bool(material), "processedMessageIds": ids}
 
@@ -379,7 +384,7 @@ def ensure_estimates(run_id, inquiry_id):
             estimate.save()
         else:
             estimate = FulfilmentEstimate.objects.create(inquiry=inquiry, container=container, **values)
-        event = _change(world, "fulfilment.updated", inquiry.id, {"estimateId": estimate.id, "estimateRevision": estimate.revision, "containerId": container.id, "source": "seeded-provider"}, review=True)
+        event = _change(world, "fulfilment.updated", inquiry.id, {"estimateId": estimate.id, "estimateRevision": estimate.revision, "containerId": container.id, "source": "seeded-provider"}, allocation_changed=True)
         prior_sources = estimate.source_event_ids if overrides else []
         estimate.source_event_ids = list(dict.fromkeys([*prior_sources, event.id]))
         estimate.save(update_fields=["source_event_ids", "updated_at"])
@@ -481,7 +486,7 @@ def record_proposal(run_id, inquiry_id, container_id, price_minor=None, summary=
         proposal.save()
     if changed:
         _activity(world, "Candidate proposal updated", summary or "; ".join(proposal.reasons) or f"{container.id}: contribution ${proposal.contribution_minor / 100:.2f}.", inquiry.id, container.id, kind="decision", evidence={"proposalId": proposal.id, "revision": proposal.revision, "estimateRevision": proposal.estimate_revision})
-        _change(world, "proposal.updated", inquiry.id, {"proposalId": proposal.id, "containerId": container.id, "proposalRevision": proposal.revision}, review=True)
+        _change(world, "proposal.updated", inquiry.id, {"proposalId": proposal.id, "containerId": container.id, "proposalRevision": proposal.revision}, allocation_changed=True)
     return proposal_dict(proposal)
 
 
@@ -616,17 +621,20 @@ def reserve_space(run_id, inquiry_id, quote_id, command_id, renewal_message_id=N
             raise DomainError("fresh_interest_required", "An expired or declined hold cannot be renewed automatically; cite fresh customer interest.")
         renewal = _get(Message, world, renewal_message_id)
         boundary = previous_hold.expires_at if previous_hold.status == "expired" else previous_hold.status_changed_at
-        if renewal.chat_id != inquiry.chat_id or renewal.sender != "shipper" or boundary is None or renewal.received_at < boundary or renewal.reservation_id == previous_hold.id:
-            raise DomainError("fresh_interest_required", "Renewal requires a new customer request received after the prior hold ended.")
+        fresh_intent = renewal.interpretation == "renewal_request" or (
+            renewal.interpretation == "quote_acceptance" and renewal.quote_id == quote.id
+        )
+        if renewal.chat_id != inquiry.chat_id or renewal.sender != "shipper" or not renewal.processed or not fresh_intent or boundary is None or renewal.received_at < boundary or renewal.reservation_id == previous_hold.id:
+            raise DomainError("fresh_interest_required", "Renewal requires a new post-expiry request to hold again or acceptance of this exact quote.")
     if _pending(inquiry).exists():
         raise DomainError("pending_input", "Interpret this customer's pending input before reserving.")
-    if world.review_required:
-        raise DomainError("allocation_review", "New reservations are blocked until current allocation evidence is reviewed.")
-    decisions = world.policy.get("decisions", [])
-    applicable = [decision for decision in decisions if decision["inquiryId"] == inquiry.id and decision.get("containerId") in (None, quote.container_id)]
-    if not applicable or any(decision["action"] != "allow" for decision in applicable):
-        restriction = next((decision["action"] for decision in applicable if decision["action"] != "allow"), "wait")
-        raise DomainError("allocation_restricted", INQUIRY_POLICY_REASONS[restriction])
+    applicable = [
+        restriction for restriction in world.policy.get("restrictions", [])
+        if restriction["inquiryId"] == inquiry.id
+        and restriction.get("containerId") in (None, quote.container_id)
+    ]
+    if applicable:
+        raise DomainError("allocation_restricted", INQUIRY_POLICY_REASONS[applicable[0]["action"]])
     container = quote.container
     proposal = _current_proposal(world, inquiry, container)
     estimate = proposal.estimate
@@ -652,8 +660,8 @@ def reserve_space(run_id, inquiry_id, quote_id, command_id, renewal_message_id=N
     inquiry.status = "reserved"
     inquiry.save(update_fields=["status", "updated_at"])
     _message(world, inquiry, f"Reservation {reservation.id} now holds {reservation.volume} m³ against quote {quote.id} until {iso(expires_at)}. Reply 'Accept {reservation.id}' before that time to confirm the quoted terms and book.", quote=quote, reservation=reservation)
-    _activity(world, "Space reserved", f"{reservation.id}: {reservation.volume} m³ held until {iso(expires_at)}; existing commitment is protected during later allocation reviews.", inquiry.id, container.id)
-    _change(world, "reservation.created", inquiry.id, {"reservationId": reservation.id, "quoteId": quote.id, "containerId": container.id}, review=True)
+    _activity(world, "Space reserved", f"{reservation.id}: {reservation.volume} m³ held until {iso(expires_at)}; this commitment remains protected from later competition.", inquiry.id, container.id)
+    _change(world, "reservation.created", inquiry.id, {"reservationId": reservation.id, "quoteId": quote.id, "containerId": container.id}, allocation_changed=True)
     return _save_receipt(key, reservation_dict(reservation))
 
 
@@ -718,7 +726,7 @@ def confirm_booking(run_id, inquiry_id, reservation_id, message_id, command_id):
     inquiry.save(update_fields=["status", "updated_at"])
     _message(world, inquiry, f"Confirmed: booking {booking.id} for {booking.volume} m³ at ${booking.price_minor / 100:.2f}, against quote {quote.id}. Departure {quote.terms['departureAt']}; estimated destination warehouse arrival {quote.terms['arrivalAt']}. Your shipment is booked.", quote=quote, reservation=reservation)
     _activity(world, "Booking confirmed", f"Customer receipt {message.id} at {iso(message.received_at)} converted {reservation.id}; capacity was not consumed twice.", inquiry.id, reservation.container_id, evidence={"messageId": message.id, "bookingId": booking.id})
-    _change(world, "booking.confirmed", inquiry.id, {"bookingId": booking.id, "reservationId": reservation.id, "messageId": message.id}, review=True)
+    _change(world, "booking.confirmed", inquiry.id, {"bookingId": booking.id, "reservationId": reservation.id, "messageId": message.id}, allocation_changed=True)
     return _save_receipt(key, booking_dict(booking))
 
 
@@ -748,7 +756,7 @@ def release_reservation(run_id, inquiry_id, reservation_id, message_id, command_
     inquiry.save(update_fields=["status", "updated_at"])
     _message(world, inquiry, f"Your decline was received. Reservation {reservation.id} has been released; no space remains held.", quote=reservation.quote, reservation=reservation)
     _activity(world, "Reservation declined by customer", f"Customer message {message.id} authorized release of {reservation.id}.", inquiry.id, reservation.container_id, evidence={"messageId": message.id})
-    _change(world, "reservation.released", inquiry.id, {"reservationId": reservation.id, "messageId": message.id, "containerId": reservation.container_id}, review=True)
+    _change(world, "reservation.released", inquiry.id, {"reservationId": reservation.id, "messageId": message.id, "containerId": reservation.container_id}, allocation_changed=True)
     return _save_receipt(key, reservation_dict(reservation))
 
 
@@ -767,7 +775,7 @@ def send_reply(run_id, inquiry_id, text, command_id):
 
 
 def _outstanding_assessments(world):
-    """Current comparisons are required, not confirmed or complete provider evidence."""
+    """Report missing or stale comparisons as observations, never a reservation barrier."""
     inquiries = list(
         Inquiry.objects.filter(
             run_id=world.run_id, status__in=["open", "quoted", "waitlisted"],
@@ -808,85 +816,43 @@ def _outstanding_assessments(world):
 
 
 @transaction.atomic
-def publish_policy(run_id, expected_revision, decisions, summary):
+def publish_policy(run_id, expected_revision, restrictions, summary):
     world = _lock_world(run_id)
     if expected_revision != world.allocation_revision:
         raise DomainError("stale_policy", "Allocation evidence changed since this policy was reviewed.")
-    if Message.objects.filter(run_id=world.run_id, sender="shipper", processed=False).exists():
-        raise DomainError("pending_input", "A policy cannot skip unclassified customer input.")
     normalized = []
     keys = set()
-    if not isinstance(decisions, list):
-        raise DomainError("invalid_input", "Policy decisions must be a list.", 400)
-    for decision in decisions:
-        if not isinstance(decision, dict) or set(decision) - {"inquiryId", "containerId", "action", "reason", "revisitAt"}:
-            raise DomainError("invalid_input", "Invalid allocation decision.", 400)
-        inquiry = _get(Inquiry, world, decision.get("inquiryId"))
-        container_id = decision.get("containerId")
+    if not isinstance(restrictions, list):
+        raise DomainError("invalid_input", "Policy restrictions must be a list.", 400)
+    for restriction in restrictions:
+        if not isinstance(restriction, dict) or set(restriction) - {"inquiryId", "containerId", "action", "reason", "revisitAt"}:
+            raise DomainError("invalid_input", "Invalid allocation restriction.", 400)
+        inquiry = _get(Inquiry, world, restriction.get("inquiryId"))
+        container_id = restriction.get("containerId")
         if container_id is not None:
             _get(ContainerDeparture, world, container_id)
-        action = decision.get("action")
-        if action not in ("allow", "wait", "needs_evidence") or not isinstance(decision.get("reason"), str) or not decision["reason"].strip():
-            raise DomainError("invalid_input", "Every policy decision needs an action and explanation.", 400)
+        action = restriction.get("action")
+        if action not in ("wait", "needs_evidence") or not isinstance(restriction.get("reason"), str) or not restriction["reason"].strip():
+            raise DomainError("invalid_input", "Every restriction needs a supported action and explanation.", 400)
         pair = (inquiry.id, container_id)
         if pair in keys:
-            raise DomainError("invalid_input", "Policy contains duplicate enquiry/departure decisions.", 400)
+            raise DomainError("invalid_input", "Policy contains duplicate enquiry/departure restrictions.", 400)
         keys.add(pair)
-        entry = {"inquiryId": inquiry.id, "containerId": container_id, "action": action, "reason": decision["reason"].strip()}
-        if decision.get("revisitAt") is not None:
-            revisit = _date(decision["revisitAt"], "revisitAt")
+        entry = {"inquiryId": inquiry.id, "containerId": container_id, "action": action, "reason": restriction["reason"].strip()}
+        if restriction.get("revisitAt") is not None:
+            revisit = _date(restriction["revisitAt"], "revisitAt")
             if revisit <= world.now:
                 raise DomainError("invalid_input", "A timed reconsideration must be in the simulation future.", 400)
             entry["revisitAt"] = iso(revisit)
         normalized.append(entry)
-    active_ids = set(Inquiry.objects.filter(run_id=world.run_id).exclude(status__in=["closed", "booked"]).values_list("id", flat=True))
-    covered_ids = {entry["inquiryId"] for entry in normalized}
-    if active_ids - covered_ids:
-        raise DomainError("incomplete_policy", "Review must explicitly address every active enquiry; omitted enquiries cannot race the selected one.")
-    eligible_inquiries = {
-        inquiry.id: inquiry
-        for inquiry in Inquiry.objects.filter(run_id=world.run_id, status__in=["open", "quoted", "waitlisted"])
-        .exclude(reservations__status="active").exclude(bookings__status="confirmed")
-    }
-    authorizes_new_hold = any(entry["action"] == "allow" and entry["inquiryId"] in eligible_inquiries for entry in normalized)
-    if authorizes_new_hold:
-        outstanding = _outstanding_assessments(world)
-        if outstanding:
-            ids = ", ".join(entry["assessmentId"] for entry in outstanding)
-            raise DomainError("pending_proposals", f"Complete first/current comparisons before authorizing new reservations. Outstanding assessments: {ids}.")
-        totals = {}
-        allowed_inquiries = set()
-        for entry in normalized:
-            if entry["action"] != "allow" or entry["inquiryId"] not in eligible_inquiries:
-                continue
-            inquiry = eligible_inquiries[entry["inquiryId"]]
-            if entry["containerId"] is None:
-                raise DomainError("allocation_capacity_conflict", f"New permission for enquiry {inquiry.id} must identify a concrete container; choose one feasible departure, not a global allow.")
-            if inquiry.id in allowed_inquiries:
-                raise DomainError("allocation_capacity_conflict", f"Enquiry {inquiry.id} has multiple alternative allow permissions. Choose one concrete departure per indivisible shipment.")
-            if inquiry.volume is None:
-                raise DomainError("allocation_capacity_conflict", f"Enquiry {inquiry.id} has unknown volume; request evidence instead of authorizing uncountable new capacity.")
-            allowed_inquiries.add(inquiry.id)
-            container_id = entry["containerId"]
-            container = _get(ContainerDeparture, world, container_id)
-            if not _matching_lane(inquiry, container.origin, container.destination):
-                raise DomainError("allocation_capacity_conflict", "New permission must identify a departure matching the customer's origin and destination.")
-            totals[container_id] = totals.get(container_id, Decimal(0)) + inquiry.volume
-        for container_id, total in sorted(totals.items()):
-            container = _get(ContainerDeparture, world, container_id)
-            _, _, available = _capacity(container)
-            if total > available:
-                raise DomainError("allocation_capacity_conflict", f"{container_id}: allowed new volume totals {total} m³ but available capacity is {available} m³ after existing bookings and holds. Publish a capacity-feasible subset with explicit waits for competitors.")
     normalized.sort(key=lambda entry: (entry["inquiryId"], entry.get("containerId") or ""))
-    policy = {"decisions": normalized, "reviewedAllocationRevision": expected_revision, "summary": str(summary).strip()}
-    unchanged = world.policy.get("decisions") == normalized and world.policy.get("reviewedAllocationRevision") == expected_revision and not world.review_required
-    if unchanged:
-        return {"allocationRevision": world.allocation_revision, "reviewRequired": False, "decisions": normalized, "changed": False}
+    policy = {"restrictions": normalized, "reviewedAllocationRevision": expected_revision, "summary": str(summary).strip()}
+    if world.policy == policy:
+        return {"allocationRevision": world.allocation_revision, "restrictions": normalized, "changed": False}
     world.policy = policy
-    world.review_required = False
-    _activity(world, "Allocation review published", str(summary).strip(), kind="decision", evidence={"allocationRevision": expected_revision, "decisions": normalized})
-    _change(world, "policy.published", payload={"allocationRevision": expected_revision, "decisions": normalized})
-    return {"allocationRevision": world.allocation_revision, "reviewRequired": False, "decisions": normalized, "changed": True}
+    _activity(world, "Operational restrictions published", str(summary).strip(), kind="decision", evidence={"allocationRevision": expected_revision, "restrictions": normalized})
+    _change(world, "policy.published", payload={"allocationRevision": expected_revision, "restrictions": normalized})
+    return {"allocationRevision": world.allocation_revision, "restrictions": normalized, "changed": True}
 
 
 @transaction.atomic
@@ -921,7 +887,7 @@ def cancel_booking(run_id, booking_id, command_id):
         inquiry.save(update_fields=["status", "closed_reason", "updated_at"])
         _message(world, inquiry, f"Confirmed cancellation of booking {booking.id}. The booked space has been released.", source="system", quote=booking.quote, reservation=booking.reservation)
     _activity(world, "Booking cancellation confirmed", f"{booking.id} released {booking.volume} m³ from {booking.container_id}.", booking.inquiry_id, booking.container_id, source="operator")
-    event = _change(world, "booking.cancelled", booking.inquiry_id, {"bookingId": booking.id, "containerId": booking.container_id, "volume": str(booking.volume)}, review=True)
+    event = _change(world, "booking.cancelled", booking.inquiry_id, {"bookingId": booking.id, "containerId": booking.container_id, "volume": str(booking.volume)}, allocation_changed=True)
     booking.cancellation_event_id = event.id
     booking.save(update_fields=["cancellation_event_id", "updated_at"])
     return _save_receipt(key, _action(world, "Booking cancelled; capacity released.", booking.id))
@@ -959,13 +925,13 @@ def update_estimate(run_id, estimate_id, command_id, changes):
     overrides[override_key] = {**overrides.get(override_key, {}), **{field: iso(value) if isinstance(value, datetime) else value for field, value in values.items()}}
     world.provider_config = {**world.provider_config, "estimateOverrides": overrides}
     world.save(update_fields=["provider_config", "updated_at"])
-    event = _change(world, "fulfilment.updated", estimate.inquiry_id, {"estimateId": estimate.id, "containerId": estimate.container_id, "estimateRevision": estimate.revision, "source": "operator"}, review=True)
+    event = _change(world, "fulfilment.updated", estimate.inquiry_id, {"estimateId": estimate.id, "containerId": estimate.container_id, "estimateRevision": estimate.revision, "source": "operator"}, allocation_changed=True)
     estimate.source_event_ids = [event.id]
     estimate.save(update_fields=["source_event_ids", "updated_at"])
     _activity(world, "Collection evidence amended", f"{estimate.id} revision {estimate.revision}: " + ", ".join(changes), estimate.inquiry_id, estimate.container_id, kind="evidence", source="operator", evidence={"estimateId": estimate.id, "revision": estimate.revision, "eventId": event.id})
     if Reservation.objects.filter(inquiry=estimate.inquiry, container=estimate.container, status="active").exists() or Booking.objects.filter(inquiry=estimate.inquiry, container=estimate.container, status="confirmed").exists():
         _activity(world, "Existing commitment requires attention", "Provider evidence changed after a capacity commitment. The hold/booking remains protected; no silent repricing, cancellation, or reassignment occurred.", estimate.inquiry_id, estimate.container_id, kind="evidence", source="system")
-    return _save_receipt(key, _action(world, "Estimate updated; allocation review required.", estimate.id))
+    return _save_receipt(key, _action(world, "Estimate updated; affected enquiries may need reassessment.", estimate.id))
 
 
 @transaction.atomic
@@ -993,7 +959,7 @@ def update_container(run_id, container_id, command_id, changes):
     container.status = "departed" if world.now >= departure else "closed" if world.now >= cutoff else "open"
     container.save()
     _activity(world, "Container schedule amended", f"{container.id} schedule revision {container.revision}; prior quotes preserve their original terms.", container_id=container.id, kind="evidence", source="operator", evidence={"containerId": container.id, "revision": container.revision})
-    _change(world, "container.schedule_updated", payload={"containerId": container.id, "containerRevision": container.revision, "changes": {name: iso(value) for name, value in values.items()}}, review=True)
+    _change(world, "container.schedule_updated", payload={"containerId": container.id, "containerRevision": container.revision, "changes": {name: iso(value) for name, value in values.items()}}, allocation_changed=True)
     if container.reservations.filter(status="active").exists() or container.bookings.filter(status="confirmed").exists():
         _activity(world, "Committed schedule changed", "Existing holds and bookings retain immutable quoted terms. Review the operational exception; no commitment was revoked.", container_id=container.id, kind="evidence", source="system")
     return _save_receipt(key, _action(world, "Container schedule updated.", container.id))
@@ -1017,7 +983,7 @@ def advance_clock(run_id, command_id, minutes):
             container.revision += 1
             container.save(update_fields=["status", "revision", "updated_at"])
     _activity(world, "Simulation clock advanced", f"Advanced by {minutes} minutes to {iso(world.now)}. Model/runtime latency does not advance business time.", source="operator", kind="evidence")
-    _change(world, "clock.advanced", payload={"minutes": minutes}, review=True)
+    _change(world, "clock.advanced", payload={"minutes": minutes}, allocation_changed=True)
     expired = _expire_holds(world)
     protected = list(Reservation.objects.filter(run_id=world.run_id, status="active", expires_at__lte=world.now).values_list("id", flat=True))
     if protected:
@@ -1041,22 +1007,20 @@ def snapshot():
 
 
 def _inquiry_policy(world, inquiry):
-    """Expose operational permissions, never the allocator's comparative rationale."""
-    internal = [entry for entry in world.policy.get("decisions", []) if entry["inquiryId"] == inquiry.id]
-    decisions = []
-    for entry in internal:
-        applicable = [value for value in internal if value.get("containerId") in (None, entry.get("containerId"))]
-        decision = {
+    """Expose own operational restrictions without private comparative rationale."""
+    restrictions = []
+    for entry in world.policy.get("restrictions", []):
+        if entry["inquiryId"] != inquiry.id:
+            continue
+        restriction = {
             "inquiryId": inquiry.id, "containerId": entry.get("containerId"), "action": entry["action"],
-            "eligible": not world.review_required and inquiry.status in ("open", "quoted", "waitlisted")
-            and entry["action"] == "allow" and all(value["action"] == "allow" for value in applicable),
             "reason": INQUIRY_POLICY_REASONS[entry["action"]],
         }
         if entry.get("revisitAt") is not None:
-            decision["revisitAt"] = entry["revisitAt"]
-        decisions.append(decision)
+            restriction["revisitAt"] = entry["revisitAt"]
+        restrictions.append(restriction)
     return {
-        "decisions": decisions, "reviewRequired": world.review_required,
+        "restrictions": restrictions,
         "reviewedAllocationRevision": world.policy.get("reviewedAllocationRevision"),
     }
 
@@ -1081,7 +1045,7 @@ def get_agent_context(run_id, inquiry_id=None):
     pending = list(Message.objects.filter(run_id=world.run_id, sender="shipper", processed=False).select_related("chat__inquiry"))
     common = {
         "runId": str(world.run_id), "now": iso(world.now),
-        "allocationRevision": world.allocation_revision, "reviewRequired": world.review_required,
+        "allocationRevision": world.allocation_revision,
         "commercialPolicy": {"referenceRateMinorPerM3": REFERENCE_RATE, "minimumContributionMinor": MIN_CONTRIBUTION, "holdMinutes": 5},
         "demandProfiles": world.provider_config.get("demandProfiles", {}),
     }

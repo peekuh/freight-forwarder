@@ -44,7 +44,6 @@ export default function Dashboard() {
       : selected.agentState === 'waiting' ? `Agent waiting: ${selected.waitingReason ?? 'new evidence needed.'}`
       : 'Enquiry agent idle.'
     : 'Select an enquiry to inspect its current facts and recorded activity.';
-  const reviewStatus = state.reviewRequired ? 'Shared allocation review is pending; existing commitments remain valid.' : '';
   let conclusion = selected?.summary ?? '';
   if (confirmedBookings.length > 0) {
     conclusion = `${volume(confirmedBookings.reduce((total, booking) => total + booking.volume, 0))} confirmed. This capacity remains booked after the original hold deadline.`;
@@ -138,7 +137,6 @@ export default function Dashboard() {
               <span className="dashboard-summary-counts">{selectedQuotes.length} {selectedQuotes.length === 1 ? 'quote' : 'quotes'} · {selectedReservationHistory.length} {selectedReservationHistory.length === 1 ? 'reservation' : 'reservations'} · {selectedEstimates.length} {selectedEstimates.length === 1 ? 'estimate' : 'estimates'} · {activities.length} {activities.length === 1 ? 'activity entry' : 'activity entries'}</span>
             </>}
             <span className={`dashboard-summary-status${selected?.agentState === 'error' ? ' dashboard-summary-error' : ''}`} role="status">{agentStatus}</span>
-            {reviewStatus && <span className="dashboard-summary-review">{reviewStatus}</span>}
           </summary>
           <div className="dashboard-activity-body" role="region" aria-labelledby="dashboard-activity-title" tabIndex={0} key={selected?.id}>
           {selected ? (
@@ -152,7 +150,7 @@ export default function Dashboard() {
                 const pastCutoff = container && estimate.warehouseArrivalAt !== null && new Date(estimate.warehouseArrivalAt).getTime() > new Date(container.cutoffAt).getTime();
                 return <div className="dashboard-estimate" key={estimate.id}><strong>{estimate.containerId} · {estimate.status}</strong><p>Warehouse arrival: {formatTime(estimate.warehouseArrivalAt)}</p><p>Confirmation due: {formatTime(estimate.confirmByAt)}</p>{pastCutoff && <p className="dashboard-evidence-warning">Arrival is after the current warehouse cutoff.</p>}</div>;
               })}</div>}
-              <p className="dashboard-local-notice">{agentStatus}{reviewStatus ? ` ${reviewStatus}` : ''}</p>
+              <p className="dashboard-local-notice" role="status">{agentStatus}</p>
               {activities.length > 0 ? <ol className="dashboard-timeline">{activities.map(activity => <li key={activity.id}><div className="dashboard-activity-meta"><span className={activity.source === 'seed' ? 'dashboard-source-seed' : 'dashboard-source-live'}>{sourceLabel(activity.source)}</span><span>{activity.kind}</span></div><h4>{activity.title}</h4><p>{activity.detail}</p><time dateTime={activity.at}>{formatTime(activity.at)}</time>{activity.inquiryId !== selected.id && <span className="dashboard-global-event">{activity.containerId ? `${activity.containerId} shared-container event` : 'Shared world event'}</span>}</li>)}</ol> : <div className="dashboard-empty dashboard-empty-activity"><h4>No recorded activity</h4><p>Agent progress and changed evidence will appear here when recorded by the server.</p></div>}
             </>
           ) : <div className="dashboard-empty"><p>Select an enquiry to inspect its current facts and recorded activity.</p></div>}

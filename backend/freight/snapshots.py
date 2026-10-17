@@ -72,7 +72,7 @@ def world_snapshot():
     ]
     return {
         "runId": str(run), "revision": world.revision, "allocationRevision": world.allocation_revision,
-        "reviewRequired": world.review_required, "scenarioId": world.scenario_id, "now": iso(world.now),
+        "scenarioId": world.scenario_id, "now": iso(world.now),
         "agentStatus": runtime_status(), "chats": chats, "inquiries": inquiry_values, "containers": containers,
         "quotes": [quote_dict(value) for value in quotes], "reservations": [reservation_dict(value) for value in reservations],
         "bookings": [booking_dict(value) for value in bookings],

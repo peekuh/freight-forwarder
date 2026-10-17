@@ -17,7 +17,6 @@ class World(TimestampedModel):
     scenario_id = models.CharField(max_length=32)
     revision = models.PositiveBigIntegerField(default=1)
     allocation_revision = models.PositiveBigIntegerField(default=1)
-    review_required = models.BooleanField(default=False)
     policy = models.JSONField(default=dict)
     provider_config = models.JSONField(default=dict)
 

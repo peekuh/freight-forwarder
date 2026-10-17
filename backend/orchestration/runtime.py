@@ -17,7 +17,7 @@ ALLOCATION_EVENTS = frozenset({
     "message.received", "inquiry.updated", "proposal.updated", "fulfilment.updated",
     "container.schedule_updated", "reservation.created", "reservation.released",
     "reservation.expired", "booking.confirmed", "booking.cancelled", "clock.advanced",
-    "world.reset", "world.routes_updated",
+    "world.reset", "world.routes_updated", "world.policy_migrated", "quote.sent",
 })
 
 
@@ -135,8 +135,8 @@ def model_delivery(item):
             "inquiryId": item.session.inquiry_id,
             "instruction": instruction or (
                 "An update is addressed to this enquiry. Read current own requirements, "
-                "transcript, evidence and operational policy. Investigation and assessment "
-                "refresh do not require permission to reserve space. A notice never grants "
+                "transcript, evidence and applicable operational restrictions. You own ordinary "
+                "quote and hold judgment without orchestrator approval. A notice never grants "
                 "capacity or overrides domain checks."
             ),
         }

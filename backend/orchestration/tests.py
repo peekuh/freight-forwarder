@@ -39,7 +39,7 @@ class DurableRuntimeTests(TransactionTestCase):
         self.assertIsNotNone(event.dispatched_at)
 
     def test_external_evidence_does_not_deterministically_choose_recipients(self):
-        for kind in ("fulfilment.updated", "world.routes_updated"):
+        for kind in ("fulfilment.updated", "world.routes_updated", "world.policy_migrated", "quote.sent"):
             with self.subTest(kind=kind):
                 event = self.event(kind, self.inquiry.id)
                 dispatch_events()
@@ -47,8 +47,8 @@ class DurableRuntimeTests(TransactionTestCase):
                 self.assertEqual(item.session.kind, "orchestrator")
                 self.assertFalse(AgentSession.objects.filter(kind="inquiry").exists())
 
-    def test_progress_reply_quote_and_policy_do_not_trigger_agent_loops(self):
-        for kind in ["progress.recorded", "message.sent", "quote.sent", "policy.published", "chat.created"]:
+    def test_progress_reply_and_policy_do_not_trigger_agent_loops(self):
+        for kind in ["progress.recorded", "message.sent", "policy.published", "chat.created"]:
             self.event(kind, self.inquiry.id)
         dispatch_events()
         self.assertFalse(WorkItem.objects.exists())
@@ -134,20 +134,17 @@ class DurableRuntimeTests(TransactionTestCase):
             "name": "publish_policy", "id": call_id, "type": "tool_call",
             "args": {
                 "expected_revision": self.world.allocation_revision,
-                "decisions": [{"inquiryId": self.inquiry.id, "containerId": None, "action": "wait", "reason": "Investigate current provider evidence"}],
+                "restrictions": [{"inquiryId": self.inquiry.id, "containerId": None, "action": "wait", "reason": "Investigate current provider evidence"}],
                 "summary": "Handler must investigate before reserving.",
                 "notifications": [{"inquiry_id": recipient, "instruction": "Re-fetch your provider evidence and refresh the assessment before waiting for allocation."} for recipient in recipients],
             },
         }])]})
 
     def test_native_policy_tool_commits_selected_notices_and_deduplicates_replay(self):
-        self.world.review_required = True
-        self.world.save()
         self.publish_using_native_tool([self.inquiry.id])
         self.publish_using_native_tool([self.inquiry.id])
         self.world.refresh_from_db()
-        self.assertFalse(self.world.review_required)
-        self.assertEqual(self.world.policy["decisions"][0]["action"], "wait")
+        self.assertEqual(self.world.policy["restrictions"][0]["action"], "wait")
         notice = WorkItem.objects.get(session__kind="inquiry")
         self.assertEqual(notice.session.inquiry_id, self.inquiry.id)
         self.assertEqual(notice.payload["kind"], "orchestrator.notice")
@@ -155,14 +152,11 @@ class DurableRuntimeTests(TransactionTestCase):
     def test_invalid_selected_recipient_rolls_back_policy_and_every_notice(self):
         import json
 
-        self.world.review_required = True
-        self.world.save()
         result = self.publish_using_native_tool([self.inquiry.id, "missing-inquiry"])
         outcome = json.loads(result["messages"][-1].content)
         self.assertFalse(outcome["ok"])
         self.assertEqual(outcome["code"], "inquiry_not_found")
         self.world.refresh_from_db()
-        self.assertTrue(self.world.review_required)
         self.assertEqual(self.world.policy, {})
         self.assertFalse(WorkItem.objects.exists())
         self.assertFalse(Event.objects.filter(kind="policy.published").exists())

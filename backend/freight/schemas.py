@@ -181,7 +181,6 @@ class WorldSnapshot(Schema):
     runId: str
     revision: int
     allocationRevision: int
-    reviewRequired: bool
     scenarioId: Literal["competition", "recovery", "booked", "collection-delay"]
     now: str
     agentStatus: AgentStatus

@@ -13,6 +13,7 @@ os.environ["LANGCHAIN_TRACING"] = "false"
 
 from django.conf import settings
 from django.db import transaction
+from django.db.models import Q
 from langchain_core.messages import SystemMessage, ToolMessage
 from langchain_core.tools import tool
 from langchain_openai import ChatOpenAI
@@ -24,7 +25,7 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
 from core.errors import DomainError
 from freight import services
-from freight.models import CommandReceipt, Inquiry
+from freight.models import CommandReceipt, Inquiry, Message, Reservation
 from orchestration import prompts
 from orchestration.models import AgentSession
 from orchestration.runtime import addressed_notices, check_run, delivery_message, notice_frontier, notify_inquiry
@@ -47,16 +48,16 @@ class RequirementsPatch(BaseModel):
     status: Literal["open", "waitlisted", "closed"] | None = Field(default=None, description="Customer-supported lifecycle change only: waiting requires opt-in, closed requires withdrawal; do not set quoted/reserved/booked here.")
 
 
-class AllocationDecision(BaseModel):
-    """The existing domain policy contract; commercial judgment stays with the model."""
+class AllocationRestriction(BaseModel):
+    """A specific operational veto; omission leaves enquiry judgment unrestricted."""
 
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
-    inquiryId: str = Field(min_length=1, description="Existing enquiry addressed by this decision.")
-    containerId: str | None = Field(default=None, min_length=1, description="Concrete departure for a new allow; may be omitted for enquiry-wide waiting.")
-    action: Literal["allow", "wait", "needs_evidence"]
-    reason: str = Field(min_length=1, description="Private allocation explanation, including any reconsideration conditions; never a customer instruction.")
-    revisitAt: AwareDatetime | None = Field(default=None, description="Optional future simulation time for reconsideration, respecting quote and customer deadlines.")
+    inquiryId: str = Field(min_length=1, description="Existing enquiry addressed by this restriction.")
+    containerId: str | None = Field(default=None, min_length=1, description="Restricted departure, or null for this whole enquiry.")
+    action: Literal["wait", "needs_evidence"]
+    reason: str = Field(min_length=1, description="Private restriction grounds and reconsideration conditions; never a customer instruction.")
+    revisitAt: AwareDatetime | None = Field(default=None, description="Future simulation time to reconsider, not automatic clearing.")
 
 
 class InquiryNotice(BaseModel):
@@ -115,8 +116,7 @@ def customer_tool_result(result, runtime, tool_name):
 
 # These typed domain outcomes require new evidence/input/world events, not another model retry.
 RESERVATION_WAIT_ERRORS = frozenset({
-    "allocation_review", "allocation_restricted", "insufficient_capacity",
-    "unconfirmed_evidence", "fresh_interest_required",
+    "allocation_restricted", "insufficient_capacity", "unconfirmed_evidence",
 })
 
 
@@ -153,36 +153,31 @@ def make_tools(session):
 
     if session.kind == AgentSession.Kind.ORCHESTRATOR:
         @tool
-        def publish_policy(expected_revision: int, decisions: list[AllocationDecision], summary: str, notifications: list[InquiryNotice], runtime: ToolRuntime) -> dict:
-            """Atomically publish allocation policy and recipient-specific operational tasks.
+        def publish_policy(expected_revision: int, restrictions: list[AllocationRestriction], summary: str, notifications: list[InquiryNotice], runtime: ToolRuntime) -> dict:
+            """Publish a complete sparse restriction snapshot and safe addressed notices atomically.
 
-            A decision is {inquiryId, containerId|null, action:allow/wait/needs_evidence,
-            reason, revisitAt?}; expected_revision is the reviewed allocationRevision.
-            Decisions and summary are PRIVATE allocation rationale. notifications contains
-            {inquiry_id, instruction} for each selected handler. A stale assessment notice
-            must explicitly ask it to re-fetch evidence with prepare_options before waiting;
-            investigation needs no allocation permission. Send allowed handlers instructions
-            to act on current policy. Never copy comparative rationale into instructions.
-            Policy permission itself holds no space, and quoting needs no policy approval.
+            Preserve unrelated current restrictions. Empty restrictions clears all.
+            Include a distinct operational notice for every active handler whose restriction
+            is added, changed or removed. Clearing returns discretion, never orders a hold.
+            Reasons and summary are private; do not leak comparative commercial information.
+            Ordinary observations need neither publication nor handler instructions.
             """
             def publish_and_notify():
                 with transaction.atomic():
                     world = services._lock_world(run_id)
-                    previous = world.policy.get("decisions", [])
-                    policy = services.publish_policy(run_id=run_id, expected_revision=expected_revision, decisions=[decision.model_dump(mode="json", exclude_unset=True) for decision in decisions], summary=summary)
+                    previous = world.policy.get("restrictions", [])
+                    policy = services.publish_policy(run_id=run_id, expected_revision=expected_revision, restrictions=[restriction.model_dump(mode="json", exclude_unset=True) for restriction in restrictions], summary=summary)
                     recipients = {notice.inquiry_id for notice in notifications}
-                    unheld = set(Inquiry.objects.filter(run_id=run_id, status__in=["open", "quoted", "waitlisted"]).exclude(
-                        reservations__status="active",
-                    ).exclude(bookings__status="confirmed").values_list("id", flat=True))
-                    withdrawn = set()
-                    for prior in previous:
-                        if prior["action"] != "allow" or prior["inquiryId"] not in unheld:
-                            continue
-                        applicable = [entry for entry in policy["decisions"] if entry["inquiryId"] == prior["inquiryId"] and entry.get("containerId") in (None, prior.get("containerId"))]
-                        if not applicable or any(entry["action"] != "allow" for entry in applicable):
-                            withdrawn.add(prior["inquiryId"])
-                    if withdrawn - recipients:
-                        raise DomainError("missing_notifications", "Withdrawing unheld reservation permission requires an addressed operational instruction for each affected enquiry.", status=400)
+                    active = set(Inquiry.objects.filter(run_id=run_id).exclude(
+                        status__in=["closed", "booked"],
+                    ).values_list("id", flat=True))
+                    affected = {
+                        inquiry_id for inquiry_id in active
+                        if [entry for entry in previous if entry["inquiryId"] == inquiry_id]
+                        != [entry for entry in policy["restrictions"] if entry["inquiryId"] == inquiry_id]
+                    }
+                    if affected - recipients:
+                        raise DomainError("missing_notifications", "Added, changed and cleared restrictions require safe addressed operational notices for affected active enquiries.", status=400)
                     recipients = set()
                     notices = []
                     for notice in notifications:
@@ -212,7 +207,7 @@ def make_tools(session):
         return [publish_policy, addressed_notice, record_progress, wait_for_event]
 
     @tool
-    def update_requirements(message_ids: list[str], changes: RequirementsPatch, summary: str, interpretation: Literal["requirements", "quote_acceptance"] = "requirements") -> dict:
+    def update_requirements(message_ids: list[str], changes: RequirementsPatch, summary: str, interpretation: Literal["requirements", "quote_acceptance", "renewal_request"] = "requirements") -> dict:
         """Interpret exact customer message IDs using ONLY newly supplied requirement changes.
 
         A greeting or question with no new shipment facts MUST use changes={}.
@@ -220,7 +215,10 @@ def make_tools(session):
         or false consent as placeholders. Explicit null clears a supported nullable constraint.
         Existing-hold acceptance/decline: confirm/release BEFORE marking it processed.
         Unreserved-quote acceptance: changes={}, interpretation=quote_acceptance classifies
-        actual acceptance intent without booking; its durable source survives policy waiting.
+        actual acceptance intent without booking. For a real post-expiry request to hold again,
+        use interpretation=renewal_request; never classify a status question as fresh interest.
+        An already-processed requirements/acknowledgement source may be corrected to renewal_request
+        with changes={} when its actual meaning was missed. Timestamp/ownership checks still apply.
         """
         return domain_call(services.update_requirements, run_id=run_id, inquiry_id=inquiry_id, message_ids=message_ids, changes=changes.model_dump(mode="json", exclude_unset=True), summary=summary, interpretation=interpretation)
 
@@ -242,10 +240,11 @@ def make_tools(session):
 
     @tool
     def reserve_space(quote_id: str, runtime: ToolRuntime, renewal_message_id: str | None = None) -> dict | Command:
-        """Acquire a real temporary hold with fresh evidence and allowed policy; no quote acceptance needed.
+        """Acquire a real temporary hold with current own evidence and no applicable restriction.
 
         After an earlier expired/released hold, renewal_message_id must cite fresh customer
-        interest received after its expiry/release. Never autonomously renew an expired hold.
+        interest classified as renewal_request or matching quote_acceptance after expiry/release,
+        never a status question. Existing booking consent still requires exact matching quote terms.
         """
         with transaction.atomic():
             world = services._lock_world(run_id)
@@ -261,7 +260,21 @@ def make_tools(session):
                         )],
                     })
             result = domain_call(services.reserve_space, run_id=run_id, inquiry_id=inquiry_id, quote_id=quote_id, command_id=reserve_command, renewal_message_id=renewal_message_id)
-        if result.get("code") in RESERVATION_WAIT_ERRORS:
+            fresh_request_correction = False
+            if result.get("code") == "fresh_interest_required":
+                previous = Reservation.objects.filter(run_id=run_id, inquiry_id=inquiry_id, status__in=["expired", "released"]).order_by("-held_at").first()
+                if previous:
+                    boundary = previous.expires_at if previous.status == "expired" else previous.status_changed_at
+                    candidates = Message.objects.filter(
+                        run_id=run_id, chat_id=previous.inquiry.chat_id, sender="shipper",
+                    ).filter(
+                        Q(processed=False) | Q(interpretation__in=["renewal_request", "requirements", "acknowledgement"])
+                        | Q(interpretation="quote_acceptance", quote_id=quote_id),
+                    ).exclude(reservation_id=previous.id)
+                    if renewal_message_id is not None:
+                        candidates = candidates.filter(pk=renewal_message_id)
+                    fresh_request_correction = boundary is not None and candidates.filter(received_at__gte=boundary).exists()
+        if result.get("code") in RESERVATION_WAIT_ERRORS or result.get("code") == "fresh_interest_required" and not fresh_request_correction:
             return Command(update={
                 "waiting_reason": f"{result['code']}: {result['message']}",
                 "messages": [ToolMessage(
@@ -274,8 +287,8 @@ def make_tools(session):
     def confirm_booking(reservation_id: str, message_id: str, runtime: ToolRuntime) -> dict | Command:
         """Convert existing hold on explicit customer acceptance; receipt time controls timeliness.
 
-        Call BEFORE update_requirements marks acceptance processed. No global review approval
-        needed for this existing commitment; never invent an acceptance source message.
+        Call BEFORE update_requirements marks acceptance processed. Existing valid
+        commitments remain independently confirmable; never invent a source message.
         """
         result = domain_call(services.confirm_booking, run_id=run_id, inquiry_id=inquiry_id, reservation_id=reservation_id, message_id=message_id, command_id=command_id(session, runtime, "book"))
         return customer_tool_result(result, runtime, "confirm_booking")
@@ -324,8 +337,8 @@ def build_graph(session, checkpointer):
         facts = SystemMessage(content=(
             "CURRENT AUTHORITATIVE DATABASE FACTS FOR THIS MODEL TURN. These override stale "
             "facts/claims in historical messages. A sent quote is NOT a commitment; only actual "
-            "active reservations and confirmed bookings consume capacity. Read reviewRequired, "
-            "allocationRevision, proposal evidence and policy from this snapshot, not memory.\\n"
+            "active reservations and confirmed bookings consume capacity. Read "
+            "allocationRevision, proposal evidence and restrictions from this snapshot, not memory.\\n"
             + json.dumps(state["current_context"])
         ))
         response = model.invoke([SystemMessage(content=prompt), *state["messages"], facts])

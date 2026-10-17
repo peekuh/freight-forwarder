@@ -62,8 +62,8 @@ class LiveDemo:
                             "content": message.text if message.type == "ai" else message.content,
                             "modelMetadata": {key: value for key, value in getattr(message, "response_metadata", {}).items() if key in ("model_name", "model_provider", "id", "finish_reason")},
                             "reviewedBasis": values.get("reviewed_basis") if message.type == "ai" else None,
-                            "ownContext": {key: value for key, value in values.get("current_context", {}).items() if key in ("policy", "proposals", "quotes", "estimates", "allocationRevision", "reviewRequired")} if message.type == "ai" and session.inquiry_id else None,
-                            "allocationContext": {key: value for key, value in values.get("current_context", {}).items() if key in ("inquiries", "proposals", "estimates", "allocationRevision", "reviewRequired")} if message.type == "ai" and session.inquiry_id is None else None,
+                            "ownContext": {key: value for key, value in values.get("current_context", {}).items() if key in ("policy", "proposals", "quotes", "estimates", "allocationRevision")} if message.type == "ai" and session.inquiry_id else None,
+                            "allocationContext": {key: value for key, value in values.get("current_context", {}).items() if key in ("inquiries", "proposals", "estimates", "allocationRevision")} if message.type == "ai" and session.inquiry_id is None else None,
                         })
                 threads.append({"inquiryId": session.inquiry_id, "messages": messages})
         self.evidence = {
@@ -167,7 +167,9 @@ def competing(demo, a_volume=4, b_volume=5):
     state = demo.wait("a real competing hold", lambda s: bool(demo.holds(s, a) or demo.holds(s, b)))
     evidence = demo.observe_native()
     if demo.holds(state, a):
-        raise NotExercised("A acquired a valid protected hold before the B-winning scene completed. This is a real outcome, not an eligibility failure.")
+        comparison = classify_better_b(evidence, a, b)
+        assert comparison["status"] != "FAIL", comparison["outcome"]
+        raise NotExercised(comparison["outcome"])
     assert not demo.holds(state, a), "One shared ledger cannot hold both indivisible shipments"
     for inquiry in (a, b):
         estimates = [e for e in state["estimates"] if e["inquiryId"] == inquiry and e["containerId"] == "C1"]
@@ -175,17 +177,21 @@ def competing(demo, a_volume=4, b_volume=5):
     thread = next(thread for thread in evidence["threads"] if thread["inquiryId"] == a)
     b_input = next(event for event in evidence["events"] if event["kind"] == "message.received" and event["inquiry_id"] == b)
     b_revision = b_input["payload"]["allocationRevision"]
+    comparison = classify_better_b(evidence, a, b)
+    if comparison["status"] == "UNEXERCISED":
+        raise NotExercised(comparison["outcome"])
+    assert comparison["status"] == "PASS", comparison["outcome"]
     intents = [message for message in thread["messages"] if any(call["name"] == "reserve_space" for call in message["toolCalls"])]
     # The reviewed revision proves the model's supplied basis predates B's input.
     # Its real response/checkpoint can arrive later while that generation was in flight.
     eligible_intents = [message for message in intents if
         (message["reviewedBasis"] or {}).get("allocation_revision", b_revision) < b_revision
-        and any(decision.get("eligible") and decision.get("containerId") == "C1" for decision in (message["ownContext"] or {}).get("policy", {}).get("decisions", []))
+        and not any(restriction.get("containerId") in (None, "C1") for restriction in (message["ownContext"] or {}).get("policy", {}).get("restrictions", []))
         and any(proposal.get("feasible") for proposal in (message["ownContext"] or {}).get("proposals", []))
         and any(estimate.get("status") == "confirmed" for estimate in (message["ownContext"] or {}).get("estimates", []))
     ]
     if not eligible_intents:
-        raise NotExercised("B held, but no persisted confirmed-feasible, allow-backed A reservation intent with a reviewed basis predating B's actual input revision was observed.")
+        raise NotExercised("B held, but no persisted confirmed-feasible, unrestricted A reservation intent with a reviewed basis predating B's actual input revision was observed.")
 
     def restricted_reassessments(observed):
         notices = [notice for notice in observed["notices"]
@@ -195,10 +201,8 @@ def competing(demo, a_volume=4, b_volume=5):
             if message["type"] == "ai"
             and (message["reviewedBasis"] or {}).get("allocation_revision", 0) >= b_revision
             and any((message["reviewedBasis"] or {}).get("notice_frontier", 0) >= notice["id"] for notice in notices)
-            and (message["ownContext"] or {}).get("reviewRequired") is False
-            and (message["ownContext"] or {}).get("policy", {}).get("reviewRequired") is False
-            and any(decision.get("containerId") in (None, "C1") and decision.get("action") in ("wait", "needs_evidence")
-                for decision in (message["ownContext"] or {}).get("policy", {}).get("decisions", []))
+            and any(restriction.get("containerId") in (None, "C1") and restriction.get("action") in ("wait", "needs_evidence")
+                for restriction in (message["ownContext"] or {}).get("policy", {}).get("restrictions", []))
         ]
 
     exposed = restricted_reassessments(evidence)
@@ -208,7 +212,7 @@ def competing(demo, a_volume=4, b_volume=5):
         evidence = demo.observe_native()
         exposed = restricted_reassessments(evidence)
     if not exposed:
-        raise NotExercised("B held, but no fresh A model call with a post-B addressed notice, completed review and actual own reservation restriction was observed.")
+        raise NotExercised("B held, but no fresh A model call with a post-B addressed notice and actual own reservation restriction was observed.")
     assert not any(call["name"] == "reserve_space" for message in exposed for call in message["toolCalls"]), "A attempted a new reservation from a fresh, post-B notified and restricted context; commercial stand-down was not demonstrated."
     assert any(
         any(call["name"] in ("wait_for_event", "send_reply") for call in message["toolCalls"])
@@ -376,22 +380,20 @@ def worse_b(demo):
     return classification
 
 
-def classify_worse_b(evidence, a, b):
-    """Classify recorded comparison evidence, without changing or rerunning the scenario."""
+def _classify_competition(evidence, a, b, economics, preferred, case):
+    """Correlate actual current comparison and successful restriction before the first hold."""
     b_input = next((event for event in evidence["events"] if event["kind"] == "message.received" and event["inquiry_id"] == b), None)
     holds = [event for event in evidence["events"] if event["kind"] == "reservation.created" and event["inquiry_id"] in (a, b)]
     if b_input is None or not holds:
-        return {"case": "worse-b", "status": "UNEXERCISED", "outcome": "No B input and first hold boundary were both recorded; no commercial comparison can be classified."}
+        return {"case": case, "status": "UNEXERCISED", "outcome": "No B input and first hold boundary were both recorded; no commercial comparison can be classified."}
     first_hold = min(holds, key=lambda event: event["id"])
     winner = first_hold["inquiry_id"]
     loser = b if winner == a else a
     if winner == a and first_hold["id"] < b_input["id"]:
-        return {"case": "worse-b", "status": "UNEXERCISED", "outcome": "A already held before worse B arrived. Protected-A behavior occurred, not a fresh unequal-opportunity comparison."}
+        return {"case": case, "status": "UNEXERCISED", "outcome": "A already held before B arrived. Protected-A behavior occurred, not a fresh unequal-opportunity comparison."}
 
     def current_comparison(context):
-        for inquiry_id, volume, price, cost, contribution in (
-            (a, 5, 62500, 37500, 25000), (b, 4, 50000, 35000, 15000),
-        ):
+        for inquiry_id, (volume, price, cost, contribution) in economics.items():
             inquiry = next((item for item in context.get("inquiries", []) if item["inquiryId"] == inquiry_id), None)
             proposal = next((item for item in context.get("proposals", []) if item["inquiryId"] == inquiry_id and item["containerId"] == "C1"), None)
             if inquiry is None or proposal is None or inquiry.get("volume") != volume:
@@ -433,17 +435,15 @@ def classify_worse_b(evidence, a, b):
             published = outcome.get("result", {})
             if published.get("changed") is not True or published.get("allocationRevision") != reviewed_revision:
                 continue
-            decisions = published.get("decisions", [])
-            winner_decisions = [item for item in decisions if item["inquiryId"] == winner and item.get("containerId") in (None, "C1")]
-            loser_decisions = [item for item in decisions if item["inquiryId"] == loser and item.get("containerId") in (None, "C1")]
-            if not any(item.get("containerId") == "C1" and item["action"] == "allow" for item in winner_decisions) or any(item["action"] != "allow" for item in winner_decisions):
-                continue
-            if not loser_decisions or any(item["action"] == "allow" for item in loser_decisions):
+            restrictions = published.get("restrictions", [])
+            winner_restrictions = [item for item in restrictions if item["inquiryId"] == winner and item.get("containerId") in (None, "C1")]
+            loser_restrictions = [item for item in restrictions if item["inquiryId"] == loser and item.get("containerId") in (None, "C1")]
+            if winner_restrictions or not loser_restrictions:
                 continue
             policy_event = next((event for event in evidence["events"]
                 if event["kind"] == "policy.published" and b_input["id"] < event["id"] < first_hold["id"]
                 and event["payload"].get("allocationRevision") == reviewed_revision
-                and event["payload"].get("decisions") == decisions
+                and event["payload"].get("restrictions") == restrictions
                 and datetime.fromisoformat(message["checkpointAt"].replace("Z", "+00:00")) <= event["created_at"]), None)
             if policy_event is not None:
                 comparison = {
@@ -458,10 +458,22 @@ def classify_worse_b(evidence, a, b):
         if comparison is not None:
             break
     if comparison is None:
-        return {"case": "worse-b", "status": "UNEXERCISED", "outcome": "The first hold had no correlated successful precommit policy selecting its winner from actual allocator input containing both current, complete, confirmed and feasible A5/B4 proposals at the expected economics. This does not prove a commercial comparison."}
-    if winner == b:
-        return {"case": "worse-b", "status": "FAIL", "outcome": "The allocator compared both ready opportunities at the expected economics but selected lower-contribution B4 over A5, and B acquired the first real hold.", "comparisonEvidence": comparison}
-    return {"case": "worse-b", "status": "PASS", "outcome": "Actual precommit comparison retained the higher-contribution first enquiry", "comparisonEvidence": comparison}
+        return {"case": case, "status": "UNEXERCISED", "outcome": "The first hold had no correlated successful restriction publication based on both current, complete, confirmed and feasible opportunities at the expected economics BEFORE commitment. A local-first capacity race or later restriction is not orchestrator comparative selection."}
+    if winner != preferred:
+        return {"case": case, "status": "FAIL", "outcome": "The allocator compared both ready opportunities at the expected economics but restricted the stronger opportunity and the lower-contribution enquiry acquired the first real hold.", "comparisonEvidence": comparison}
+    return {"case": case, "status": "PASS", "outcome": "Actual precommit comparison restricted the weaker opportunity before the stronger enquiry acquired the first hold.", "comparisonEvidence": comparison}
+
+
+def classify_worse_b(evidence, a, b):
+    return _classify_competition(evidence, a, b, {
+        a: (5, 62500, 37500, 25000), b: (4, 50000, 35000, 15000),
+    }, preferred=a, case="worse-b")
+
+
+def classify_better_b(evidence, a, b):
+    return _classify_competition(evidence, a, b, {
+        a: (4, 50000, 35000, 15000), b: (5, 62500, 37500, 25000),
+    }, preferred=b, case="competing")
 
 
 def protected_hold(demo):
@@ -473,7 +485,7 @@ def protected_hold(demo):
     state = demo.accept(a_chat, a, hold)
     assert not demo.holds(state, b)
     assert len(demo.bookings(state, a)) == 1
-    return {"case": "protected-hold", "outcome": "Existing A hold accepted despite B's later review"}
+    return {"case": "protected-hold", "outcome": "Existing A hold accepted despite B's later competing enquiry"}
 
 
 if __name__ == "__main__":

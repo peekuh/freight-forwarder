@@ -46,11 +46,8 @@ class FixtureNeutralityTests(DomainHelpers, TestCase):
                 self.assertEqual(self.projection(customers[0]), self.projection(customers[1]))
                 for inquiry in customers:
                     self.assertTrue(all(item["status"] == "confirmed" for item in self.projection(inquiry)["estimates"]))
-                self.policy(allows=[inquiry.id for inquiry in customers])
                 quotes = [services.send_quote(self.run, inquiry.id, "C1", command_id()) for inquiry in customers]
                 for inquiry, quote in zip(customers, quotes):
-                    # A new commitment legitimately reopens review, but does not alter evidence.
-                    self.policy(allows=[customer.id for customer in customers])
                     hold = services.reserve_space(self.run, inquiry.id, quote["id"], command_id())
                     self.assertEqual(hold["status"], "active")
 

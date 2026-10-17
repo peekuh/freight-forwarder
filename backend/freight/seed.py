@@ -81,9 +81,8 @@ def reset_ledger(world, scenario_id):
     world.run_id = uuid.uuid4()
     world.now = START
     world.scenario_id = scenario_id
-    world.review_required = False
     world.allocation_revision += 1
-    world.policy = {"decisions": [], "summary": "Historical ledger only; no active enquiry is allocated."}
+    world.policy = {"restrictions": [], "reviewedAllocationRevision": world.allocation_revision, "summary": "No active operational restrictions."}
     world.provider_config = {
         "pickupZones": {"Z1": 25000, "Z2": 15000},
         "demandProfiles": {
