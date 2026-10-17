@@ -1,5 +1,9 @@
 # Genuine competition verification
 
+## Historical scope after the restriction-only correction
+
+All checks and run outcomes below belong to the earlier approval model, including the reported 100 passing tests. They do not prove independent no-policy holds, approval-free post-expiry renewal, sparse restriction/clear delivery or removal of the global review latch. Preserve these run IDs, counts, model outcomes and raw histories unchanged. Parent will add a separate actual verification report after the new cutover. No new execution is claimed here.
+
 ## Scope and implementation
 
 The implementation was verified locally in `/home/peek/Desktop/freight-forwarder`, based on destination commit `cc68f80ea9315d4a0b94b05a17f79bc699843c8a`. The work began from `79e11abb3b36f9e2e2115d2638d1d033d35395ff` in a separate worktree. Only reviewed feature/documentation artifacts were integrated. Existing Phoenix configuration and unrelated user changes were preserved. The verification described here ran before these changes were committed and pushed; no merge or pull request was part of that verification.

@@ -2,6 +2,8 @@
 
 This records earlier executed checks, not proof of the corrected genuine-competition contract. Earlier fixture-dependent scenarios used first-enquiry provider staging, now rejected system-wide. Their results do not demonstrate equal-evidence competition or the new response-paired notice freshness boundary. See [Fixture integrity](fixture-integrity.md) and the separate [current verification record](genuine-competition-verification.md).
 
+These checks also predate the restriction-only ownership correction. They are not proof of independent no-policy acquisition, local post-expiry renewal or sparse restriction/clear behavior. Parent must record new evidence separately; the historical results below remain unchanged.
+
 The earlier system used Django/Ninja, PostgreSQL, native LangGraph graphs/tool execution/checkpoints, and real OpenAI Responses API calls. Freight/provider data was seeded. Keep the observations below in their historical context.
 
 ## Build, setup, and deterministic checks

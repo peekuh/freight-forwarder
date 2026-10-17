@@ -4,6 +4,8 @@
 
 This record predates the genuine-competition correction. Its competition, collection-delay, cost-revision, and first-A confirmation sequences used the now-rejected first-enquiry provider staging. Keep the observed outcomes as historical evidence only. They do not prove genuine equal-evidence competition, current notice/model freshness, or any newly changed runbook. Normal manual timing can now produce an earlier protected A hold or an already-issued quote. No renewed all-seven pass is claimed here.
 
+These browser runs also predate removal of the approval latch. They do not demonstrate the restriction-only contract, no-policy acquisition or approval-free fresh renewal. Preserve their run IDs and observed outcomes. New proof belongs in the parent's separate execution report.
+
 ## What was exercised historically
 
 All seven earlier scenarios were exercised against the then-current working tree based on HEAD `79e11abb3b36f9e2e2115d2638d1d033d35395ff`. The browser used the real frontend on port 5468, proxied to a real API on port 8002 and an agent worker against the separate PostgreSQL database `freight_ui_runbooks_79e11abb`. The operator's existing app and database were not reset.
