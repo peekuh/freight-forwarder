@@ -227,6 +227,30 @@
   border-bottom: 1px solid var(--border, #d8ded7);
 }
 
+.chats-conversation-header > div {
+  min-width: 0;
+}
+
+.chats-chat-id {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+  margin-top: 8px;
+  color: var(--muted);
+  font-size: 0.75rem;
+}
+
+.chats-chat-id code {
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+
+.chats-chat-id button {
+  padding: 4px 8px;
+  font-size: inherit;
+}
+
 .chats-conversation-header h2 {
   margin: 0 0 5px;
   font-size: 1rem;

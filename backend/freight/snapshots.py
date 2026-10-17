@@ -1,6 +1,7 @@
 from django.db import transaction
 
 from .models import Activity, Booking, Chat, ContainerDeparture, FulfilmentEstimate, Inquiry, Message, Quote, Reservation, World
+from .observer import observer_snapshot
 from .services import _capacity, booking_dict, estimate_dict, get_world, iso, quote_dict, reservation_dict
 
 
@@ -74,6 +75,7 @@ def world_snapshot():
         "runId": str(run), "revision": world.revision, "allocationRevision": world.allocation_revision,
         "scenarioId": world.scenario_id, "now": iso(world.now),
         "agentStatus": runtime_status(), "chats": chats, "inquiries": inquiry_values, "containers": containers,
+        "orchestration": observer_snapshot(world),
         "quotes": [quote_dict(value) for value in quotes], "reservations": [reservation_dict(value) for value in reservations],
         "bookings": [booking_dict(value) for value in bookings],
         "estimates": [estimate_dict(value) for value in FulfilmentEstimate.objects.filter(run_id=run).order_by("created_at", "id")],

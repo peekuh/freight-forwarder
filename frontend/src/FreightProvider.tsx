@@ -26,10 +26,10 @@ interface DeskContext {
   pending: Record<string, boolean>;
 }
 const FreightContext = createContext<DeskContext | null>(null);
-const pages: Page[] = ['dashboard', 'chats', 'events'];
+const pages: Page[] = ['dashboard', 'chats', 'events', 'orchestration'];
 function routePage(): Page {
   const page = window.location.hash.replace(/^#\/?/, '');
-  return pages.includes(page as Page) ? page as Page : 'dashboard';
+  return pages.find(candidate => candidate === page) ?? 'dashboard';
 }
 
 export function FreightProvider({ children }: { children: ReactNode }) {

@@ -1,6 +1,6 @@
 # Forwarding Desk — Freight Forwarder
 
-Connected React + TypeScript application with Dashboard, Chats and Events. Django + Django Ninja + PostgreSQL own the freight ledger; a separate LangGraph worker produces real model responses. The existing dark-teal operational design is preserved.
+Connected React + TypeScript application with Dashboard, Chats, Events and Live agents. Django + Django Ninja + PostgreSQL own the freight ledger; a separate LangGraph worker produces real model responses. The existing dark-teal operational design is preserved.
 
 ## Run
 
@@ -25,7 +25,7 @@ npm run preview
 ## Connected behavior
 
 - Hash navigation supports browser back/forward. Dashboard is the initial page.
-- All three pages use `GET /api/state`; SSE `/api/events/stream` state notifications and heartbeats refresh that snapshot. Heartbeats also reveal expired worker liveness after a crash. Connection failures leave the last fetched ledger visible and labelled stale, with a manual refresh action.
+- All pages share `GET /api/state`; SSE `/api/events/stream` state notifications and heartbeats refresh that snapshot. The stream cursor includes current-run orchestrator inbox and addressed-notice changes, without a second frontend polling loop. Heartbeats also reveal expired worker liveness after a crash. Connection failures leave the last fetched ledger visible and labelled stale, with a manual refresh action.
 - The shell shows actual model configuration, worker-online status, and reported runtime errors. Each enquiry shows working, waiting, idle or error state; the evidence journal shows persisted progress, not fabricated thinking.
 - Independent chats accept pasted free text and keep separate unsent drafts. Sending persists the customer message on the server without waiting for the LLM, so other chats and pages remain usable. New drafts typed during a send are not cleared by that send's acknowledgement.
 - A waiting enquiry shows a compact status row above the composer. Its **Details** disclosure retains the full server-provided waiting reason without crowding the conversation; it does not imply the agent is still working.
@@ -44,6 +44,27 @@ npm run preview
 
 The only frontend-owned state is navigation, selection, drafts, form inputs and connection/submission feedback. Freight data is never saved to browser localStorage. Server chats survive a page reload; unsent drafts do not.
 
+## Live agents observer
+
+Open **Live agents** at `#/orchestration` in a second browser tab before sending messages in **Chats**. This internal, read-only page uses the existing provider snapshot. It can show private coordination and restriction reasons; it does not put those reasons or another customer's information into customer chat.
+
+The diagram includes enquiries whose chat contains a non-seeded message, including their later held or booked outcomes. Seed-only historical commitments stay on Dashboard rather than appearing as active demo nodes. Native **Details** disclosures retain full waiting reasons, record IDs, terms and private policy reasons; restriction targets and actions stay visible.
+
+- An incoming envelope proves that a persisted event has an actual orchestrator inbox WorkItem. It means received or queued, not that the model has read or understood it.
+- A red decision pulse marks an actual newly added or changed `wait` or `needs_evidence` restriction in `policy.published`. Clearing a restriction is neutral feedback, not a grant, hold or booking. Summary-only publications need no restriction pulse.
+- An outgoing envelope exists only for a real `orchestrator.notice` WorkItem and travels to that notice's addressed enquiry. An ordinary customer message directly waking its own handler is not orchestrator direction.
+- Signals keep stable record IDs and immutable `observedAt` creation times for ordering. `at` is the originating event's simulation time when available, otherwise null. Neither timestamp is an animation timer.
+- Opening or reloading establishes a history baseline without replay. Only new signal IDs animate; status updates do not repeat travel. Reset clears playback and baselines the new run. Disconnection stops motion; reconnection and returning from a hidden tab baseline available history instead of replaying missed traffic. Reduced motion keeps static highlights and text, with no moving envelopes or rings.
+
+For an A4/B6 observation, deliberately choose **Competing enquiries** and reset in **Events** only if replacing the shared run is intended. The starting C1 ledger has 24 m³ booked and 6 m³ free. In a new chat, paste:
+
+> Please quote 4 m³ of standard dry cartons from Singapore to Rotterdam, pickup zone Z1, ready 12 October 2026 at 09:00 UTC, for destination warehouse delivery by 20 October 2026 at 18:00 UTC. Please hold space if the shipment is feasible. I have not agreed to book.
+
+While that request processes, create another independent chat and paste the same genuine request with **6 m³** instead of **4 m³**. A and B are operator shorthand for the actual autogenerated chat labels, not privileged agent identities. Answer any genuine clarification in the corresponding chat. Do not inject policy, delay an agent, alter provider certainty or force a winner to obtain a visual.
+
+There may be no restriction or addressed notice. If A already holds space, its valid commitment stays protected; B cannot displace it. Quotes consume no capacity, customer hold consent is not booking acceptance, and holds normally last five simulation minutes. Only the actual ledger establishes a hold or booking. The observer records what happened, not whether the model made the best decision. These instructions are an operator workflow, not a claim that a new A4/B6 model run has been exercised.
+
+
 ## Demo polish and motion
 
 - New messages enter over 180ms using opacity and a small vertical translation. Existing history never replays when switching chats or resetting the world.
@@ -51,6 +72,7 @@ The only frontend-owned state is navigation, selection, drafts, form inputs and 
 - Primary chat/event actions have 160ms pointer-press feedback. Navigation, enquiry selection and keyboard focus are not animated.
 - `prefers-reduced-motion` disables the added message motion, cycling dots and press transforms; all text and controls remain available.
 - The full waiting reason stays in a native keyboard-accessible disclosure, with a bounded scrolling area for long details.
+- The selected conversation header displays its full chat ID and a Copy chat ID button. Copy feedback appears beside it; the ID stays selectable if clipboard access is unavailable.
 
 ## Starting fixtures
 
@@ -59,10 +81,10 @@ Each fixture also includes independent Mumbai → Dubai and Shanghai → Hamburg
 
 | Fixture | Opening commitments | Operator workflow |
 | --- | --- | --- |
-| Competing enquiries | C1: 24 m³ booked, 6 m³ available | Submit independent requests; first enquiry collection evidence is provisional. Confirm evidence in Events while another enquiry progresses. No competing hold is preseeded. |
+| Competing enquiries | C1: 24 m³ booked, 6 m³ available | Submit independent complete requests. Supported equivalent facts receive confirmed evidence; actual timing and commercial assessment determine any restriction or hold. No competing hold is preseeded. |
 | Capacity recovery | C1: 25 + 3 m³ booked, 2 m³ available | Submit a 4 m³ request, then cancel the 3 m³ booking. Observe real re-evaluation and, if reserved, accept the named hold in chat. |
 | Booking confirmed | C1: 25 + 4 m³ booked, 1 m³ available | Inspect seeded quote/converted-hold history and advance past its old expiry. Confirmed capacity stays booked. |
-| Collection delay | C1: 25 m³ booked; C2 empty | Submit an enquiry, then move provisional C1 collection arrival beyond cutoff. The agent must assess a feasible departure within the customer's deadline. |
+| Collection delay | C1: 25 m³ booked; C2 empty | Submit an enquiry, then move the actual C1 collection arrival beyond cutoff while it is still uncommitted. The agent must assess a feasible departure within the customer's deadline. Existing holds remain protected. |
 
 Dates are UTC, money is integer USD cents internally, and volume is m³. Service includes collection, consolidation and transport to the destination warehouse; customs, duties, insurance and last-mile delivery are excluded.
 
@@ -71,5 +93,11 @@ Dates are UTC, money is integer USD cents internally, and volume is m³. Service
 This is a local operator demo, not authenticated production freight software. No payments, uploads, guided shipper intake, carrier marketplace or real collection-provider integration are introduced. The seeded provider supplies evidence; the configured model and LangGraph worker make decisions.
 
 The `ui/demo-polish` pass built successfully with `npm run build` (TypeScript and Vite). Chromium checks covered the live read-only chat layout and controlled API-snapshot states for submission, working, waiting, idle, error, offline and disconnection; chat switching, keyboard send, draft preservation during a send, long waiting details, reduced motion, and 320px/390px/desktop layouts were exercised. Dashboard navigation and opening/cancelling the reset dialog were also checked. No backend code, actual freight mutations or model scenario runs were needed for this cosmetic pass. This is browser/UI evidence, not proof of a complete freight-agent workflow or real-device animation performance. Existing images in `.impeccable/review/` document the earlier visual design.
+
+The integrated Live agents pass completed 136 backend tests and the frontend production build. The existing `test_model_projection` setup now creates agent sessions before capturing its snapshot. These automated checks cover implementation behavior, not model judgment.
+
+The parent ran the real `gpt-6-luna` worker against an isolated database with API port 8001 and UI port 5473. Sending A4 then B6 with actual hold requests resulted in A holding first; its hold stayed protected. A separate fresh, quote-only A4/B6 run produced an actual policy wait for A, an addressed notice only to A, then a restriction clear and another notice to A. Browser observation captured a red pulse without outbound travel for the policy, and outbound travel only to Shipper A without a red pulse for the notice. Ordinary events produced no outbound travel. This does not establish that B beat A.
+
+Separate controlled UI and playback checks covered initial-history baselining, a 78-signal burst retained with two older signals skipped, status-update deduplication, reconnect, hidden-tab return, reset and a 390px layout. Reduced-motion browser inspection reported zero envelope animations. These lifecycle checks establish rendering/playback behavior, not additional LLM decisions or real-device animation performance.
 
 `PRODUCT.md` captures product scope; `UI-PLAN.md` describes the current page/provider contract. `DESIGN.md` and `.impeccable/design.json` retain the visual system. `FreightProvider`, `useDesk()` and `useFreight()` centralize API state and asynchronous actions; `src/domain.ts` follows the [HTTP implementation contract](../docs/implementation-contract.md).

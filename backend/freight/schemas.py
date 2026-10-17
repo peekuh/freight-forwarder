@@ -1,5 +1,5 @@
 from datetime import datetime
-from typing import Literal
+from typing import Annotated, Literal
 from uuid import UUID
 
 from ninja import Schema
@@ -177,6 +177,57 @@ class ActivityOut(Schema):
     source: Literal["seed", "system", "agent", "operator"]
 
 
+class ObserverRestriction(Schema):
+    inquiryId: str
+    containerId: str | None
+    action: Literal["wait", "needs_evidence"]
+    reason: str
+
+
+class ObserverPolicyChange(Schema):
+    inquiryId: str
+    containerId: str | None
+    action: Literal["wait", "needs_evidence", "cleared"]
+
+
+class ObserverSignalBase(Schema):
+    id: str
+    at: str | None
+    observedAt: str
+
+
+class ObserverEventReceived(ObserverSignalBase):
+    kind: Literal["event_received"]
+    eventKind: str
+    inquiryId: str | None
+    status: Literal["queued", "running", "done", "error"]
+
+
+class ObserverPolicyPublished(ObserverSignalBase):
+    kind: Literal["policy_published"]
+    changes: list[ObserverPolicyChange]
+
+
+class ObserverNoticeSent(ObserverSignalBase):
+    kind: Literal["notice_sent"]
+    inquiryId: str
+    instruction: str
+    status: Literal["queued", "running", "done", "error"]
+
+
+ObserverSignal = Annotated[
+    ObserverEventReceived | ObserverPolicyPublished | ObserverNoticeSent,
+    Field(discriminator="kind"),
+]
+
+
+class ObserverSnapshot(Schema):
+    status: Literal["idle", "working", "waiting", "error", "cancelled", "not_started"]
+    waitingReason: str | None
+    restrictions: list[ObserverRestriction]
+    signals: list[ObserverSignal]
+
+
 class WorldSnapshot(Schema):
     runId: str
     revision: int
@@ -184,6 +235,7 @@ class WorldSnapshot(Schema):
     scenarioId: Literal["competition", "recovery", "booked", "collection-delay"]
     now: str
     agentStatus: AgentStatus
+    orchestration: ObserverSnapshot
     chats: list[ChatOut]
     inquiries: list[InquiryOut]
     containers: list[ContainerOut]
