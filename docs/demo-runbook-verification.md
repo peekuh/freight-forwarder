@@ -1,5 +1,7 @@
 # Historical browser verification of the demo runbooks
 
+These historical traces also predate customer-confirmed holds. Automatic reservations below do not establish consent or a pass for the current quote, ask, customer consent, optional hold flow. No outcomes or run IDs have been rewritten.
+
 ## Superseded staging and limits
 
 This record predates the genuine-competition correction. Its competition, collection-delay, cost-revision, and first-A confirmation sequences used the now-rejected first-enquiry provider staging. Keep the observed outcomes as historical evidence only. They do not prove genuine equal-evidence competition, current notice/model freshness, or any newly changed runbook. Normal manual timing can now produce an earlier protected A hold or an already-issued quote. No renewed all-seven pass is claimed here.

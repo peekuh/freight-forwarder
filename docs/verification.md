@@ -1,5 +1,7 @@
 # Historical exercised verification
 
+These historical checks also predate customer-confirmed holds. Automatic reservations below are not new passes for the quote, ask, customer consent, optional hold flow or its required hold_message_id evidence. Preserve their original observations; parent records new verification separately.
+
 This records earlier executed checks, not proof of the corrected genuine-competition contract. Earlier fixture-dependent scenarios used first-enquiry provider staging, now rejected system-wide. Their results do not demonstrate equal-evidence competition or the new response-paired notice freshness boundary. See [Fixture integrity](fixture-integrity.md) and the separate [current verification record](genuine-competition-verification.md).
 
 These checks also predate the restriction-only ownership correction. They are not proof of independent no-policy acquisition, local post-expiry renewal or sparse restriction/clear behavior. Parent must record new evidence separately; the historical results below remain unchanged.

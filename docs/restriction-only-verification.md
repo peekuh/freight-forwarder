@@ -1,5 +1,7 @@
 # Restriction-only verification
 
+This record is historical relative to customer-confirmed holds. Its executed checks, automatic-hold outcomes and operator-state observations below are preserved, not rerun or claimed as new passes. They do not verify the required hold_message_id boundary or details-only quote and hold question. Parent owns new consent verification and the current operator state.
+
 ## Implemented contract
 
 Verified against the working tree based on `22fd0ff5a55eb95c5478b8aa558a69055a9e9bb1`. Normal enquiry assessment, quoting, holds and fresh renewal do not require an orchestrator policy publication or positive grant. `World.policy.restrictions` is a complete sparse list of actual `wait` or `needs_evidence` vetoes. Empty or unrelated restrictions impose no orchestration block. Explicit clearing notifies affected active handlers and returns judgment, not a reservation command.

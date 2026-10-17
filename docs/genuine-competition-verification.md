@@ -1,5 +1,7 @@
 # Genuine competition verification
 
+This record also predates customer-confirmed holds. Preserve automatic-hold traces as historical outcomes, not proof of the required customer-message evidence or ask-first behavior. New live verification belongs to the parent's separate record.
+
 ## Historical scope after the restriction-only correction
 
 All checks and run outcomes below belong to the earlier approval model, including the reported 100 passing tests. They do not prove independent no-policy holds, approval-free post-expiry renewal, sparse restriction/clear delivery or removal of the global review latch. Preserve these run IDs, counts, model outcomes and raw histories unchanged. Parent will add a separate actual verification report after the new cutover. No new execution is claimed here.
