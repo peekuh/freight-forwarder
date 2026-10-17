@@ -26,12 +26,13 @@ class DomainHelpers:
         self.world, _ = seed_demo("competition")
         self.run = str(self.world.run_id)
 
-    def customer(self, name="A", volume=4, *, interpret=True, origin="Singapore", destination="Rotterdam"):
+    def customer(self, name="A", volume=4, *, interpret=True, origin="Singapore", destination="Rotterdam", request_hold=True):
         chat_id = service.create_chat(self.run, command_id(), name)["entityId"]
-        received = service.receive_message(self.run, chat_id, f"Please collect {volume} m³ from {origin} to {destination}, pickup zone Z1, ready today at 09:00 UTC; deliver by 20 October at 18:00 UTC.", command_id())
+        hold_text = " Please hold space for me if available." if request_hold else ""
+        received = service.receive_message(self.run, chat_id, f"Please collect {volume} m³ from {origin} to {destination}, pickup zone Z1, ready today at 09:00 UTC; deliver by 20 October at 18:00 UTC.{hold_text}", command_id())
         inquiry = Inquiry.objects.get(chat_id=chat_id)
         if interpret:
-            service.update_requirements(self.run, inquiry.id, [received["entityId"]], {"volume": volume, "origin": origin, "destination": destination, "pickupZone": "Z1", "cargoReadyAt": service.iso(START), "latestDeliveryAt": "2026-10-20T18:00:00Z"}, f"{volume} m³ from {origin} to {destination}.")
+            service.update_requirements(self.run, inquiry.id, [received["entityId"]], {"volume": volume, "origin": origin, "destination": destination, "pickupZone": "Z1", "cargoReadyAt": service.iso(START), "latestDeliveryAt": "2026-10-20T18:00:00Z"}, f"{volume} m³ from {origin} to {destination}.", interpretation="hold_request" if request_hold else "requirements")
         return inquiry, received["entityId"]
 
     def offer(self, inquiry, container="C1", *, provisional=False):
@@ -50,13 +51,102 @@ class DomainHelpers:
         ]
         return service.publish_policy(self.run, service.get_world().allocation_revision, restrictions, "Current operational restrictions.")
 
+    def hold_source_id(self, inquiry_id):
+        return Message.objects.filter(chat__inquiry__id=inquiry_id, sender="shipper", processed=True, interpretation="hold_request").order_by("sequence").values_list("id", flat=True).first()
+
     def hold(self, inquiry, quote):
-        return service.reserve_space(self.run, inquiry.id, quote["id"], command_id())
+        return service.reserve_space(self.run, inquiry.id, quote["id"], command_id(), hold_message_id=self.hold_source_id(inquiry.id))
 
     def assert_domain_error(self, code, function, *args, **kwargs):
         with self.assertRaises(DomainError) as caught:
             function(*args, **kwargs)
         self.assertEqual(caught.exception.code, code)
+
+
+class HoldConsentTests(DomainHelpers, TestCase):
+    def test_details_only_quote_asks_and_never_reserves(self):
+        inquiry, source = self.customer(request_hold=False)
+        quote = self.offer(inquiry)
+        quoted = Message.objects.get(chat=inquiry.chat, sender="forwarder", quote_id=quote["id"])
+        question = Message.objects.get(chat=inquiry.chat, sender="forwarder", quote__isnull=True, reservation__isnull=True)
+        self.assertGreater(question.sequence, quoted.sequence)
+        self.assertIn("hold", question.text.lower())
+        self.assertIn("five", question.text.lower())
+        self.assertIn("?", question.text)
+        self.assertIn("not a booking", question.text.lower())
+        for evidence in (None, source):
+            self.assert_domain_error("hold_consent_required", service.reserve_space, self.run, inquiry.id, quote["id"], command_id(), hold_message_id=evidence)
+        self.assertFalse(Reservation.objects.filter(inquiry=inquiry).exists())
+        self.assertFalse(Booking.objects.filter(inquiry=inquiry).exists())
+
+    def test_quote_replay_does_not_duplicate_unlinked_hold_question(self):
+        inquiry, _ = self.customer(request_hold=False)
+        service.prepare_options(self.run, inquiry.id)
+        command = command_id()
+        quote = service.send_quote(self.run, inquiry.id, "C1", command)
+        replayed = service.send_quote(self.run, inquiry.id, "C1", command)
+        self.assertEqual(replayed, quote)
+        self.assertEqual(Message.objects.filter(chat=inquiry.chat, sender="forwarder", quote__isnull=True, reservation__isnull=True).count(), 1)
+        self.assertEqual(Message.objects.filter(chat=inquiry.chat, sender="forwarder", quote_id=quote["id"]).count(), 1)
+
+    def test_contextual_hold_yes_is_not_booking_acceptance(self):
+        inquiry, _ = self.customer(request_hold=False)
+        quote = self.offer(inquiry)
+        source = service.receive_message(self.run, inquiry.chat_id, "Yes, hold it for me.", command_id())["entityId"]
+        service.update_requirements(self.run, inquiry.id, [source], {}, "Yes to the five-minute hold question.", interpretation="hold_request")
+        hold = service.reserve_space(self.run, inquiry.id, quote["id"], command_id(), hold_message_id=source)
+        self.assertEqual(hold["status"], "active")
+        self.assertFalse(Booking.objects.filter(inquiry=inquiry).exists())
+        self.assert_domain_error("invalid_evidence", service.confirm_booking, self.run, inquiry.id, hold["id"], source, command_id())
+        acceptance = service.receive_message(self.run, inquiry.chat_id, f"I accept quote {quote['id']}; book this shipment.", command_id())["entityId"]
+        self.assertEqual(service.confirm_booking(self.run, inquiry.id, hold["id"], acceptance, command_id())["status"], "confirmed")
+
+    def test_explicit_original_hold_request_needs_no_redundant_question(self):
+        inquiry, source = self.customer()
+        quote = self.offer(inquiry)
+        self.assertFalse(Message.objects.filter(chat=inquiry.chat, sender="forwarder", quote__isnull=True, reservation__isnull=True).exists())
+        self.assertEqual(service.reserve_space(self.run, inquiry.id, quote["id"], command_id(), hold_message_id=source)["status"], "active")
+        self.assertFalse(Booking.objects.filter(inquiry=inquiry).exists())
+
+    def test_acknowledgement_status_and_quote_only_are_not_consent(self):
+        inquiry, _ = self.customer(request_hold=False)
+        quote = self.offer(inquiry)
+        for text in ("Thanks.", "Is that price still available?", "Quote only, do not hold.", "Yes, that is my pickup zone."):
+            with self.subTest(text=text):
+                source = service.receive_message(self.run, inquiry.chat_id, text, command_id())["entityId"]
+                service.update_requirements(self.run, inquiry.id, [source], {}, "No hold requested.")
+                self.assert_domain_error("hold_consent_required", service.reserve_space, self.run, inquiry.id, quote["id"], command_id(), hold_message_id=source)
+        self.assertFalse(Reservation.objects.filter(inquiry=inquiry).exists())
+
+    def test_foreign_and_unprocessed_sources_cannot_authorize_hold(self):
+        inquiry, _ = self.customer(request_hold=False)
+        quote = self.offer(inquiry)
+        _, foreign = self.customer("Another customer", volume=1)
+        self.assert_domain_error("hold_consent_required", service.reserve_space, self.run, inquiry.id, quote["id"], command_id(), hold_message_id=foreign)
+        pending = service.receive_message(self.run, inquiry.chat_id, "Please hold it.", command_id())["entityId"]
+        self.assert_domain_error("hold_consent_required", service.reserve_space, self.run, inquiry.id, quote["id"], command_id(), hold_message_id=pending)
+        self.assertFalse(Reservation.objects.filter(inquiry=inquiry).exists())
+
+    def test_quote_bound_hold_request_does_not_authorize_different_quote(self):
+        inquiry, _ = self.customer(request_hold=False)
+        original = self.offer(inquiry)
+        source = service.receive_message(self.run, inquiry.chat_id, "Hold that quoted space for me.", command_id())["entityId"]
+        service.update_requirements(self.run, inquiry.id, [source], {}, "Hold original quote only.", interpretation="hold_request")
+        estimate = inquiry.estimates.get(container_id="C1")
+        service.update_estimate(self.run, estimate.id, command_id(), {"collectionMinor": 26000})
+        service.record_proposal(self.run, inquiry.id, "C1")
+        changed = service.send_quote(self.run, inquiry.id, "C1", command_id())
+        self.assertNotEqual(original["id"], changed["id"])
+        self.assert_domain_error("hold_consent_required", service.reserve_space, self.run, inquiry.id, changed["id"], command_id(), hold_message_id=source)
+        self.assertFalse(Reservation.objects.filter(inquiry=inquiry).exists())
+
+    def test_exact_quote_booking_acceptance_authorizes_intermediate_hold(self):
+        inquiry, _ = self.customer(request_hold=False)
+        quote = self.offer(inquiry)
+        source = service.receive_message(self.run, inquiry.chat_id, f"I accept quote {quote['id']}; please book now.", command_id())["entityId"]
+        service.update_requirements(self.run, inquiry.id, [source], {}, "Book this exact quote.", interpretation="quote_acceptance")
+        hold = service.reserve_space(self.run, inquiry.id, quote["id"], command_id(), hold_message_id=source)
+        self.assertEqual(service.confirm_booking(self.run, inquiry.id, hold["id"], source, command_id())["status"], "confirmed")
 
 
 class FreightInvariantTests(DomainHelpers, TestCase):
@@ -91,7 +181,7 @@ class FreightInvariantTests(DomainHelpers, TestCase):
         self.assertEqual(state["containers"][0]["reserved"], 0)
         self.assertEqual(quote["status"], "sent")
         
-        self.assert_domain_error("unconfirmed_evidence", service.reserve_space, self.run, inquiry.id, quote["id"], command_id())
+        self.assert_domain_error("unconfirmed_evidence", service.reserve_space, self.run, inquiry.id, quote["id"], command_id(), hold_message_id=self.hold_source_id(inquiry.id))
 
     def test_new_earlier_deadline_cannot_shorten_existing_hold(self):
         b, _ = self.customer("B", 6)
@@ -144,7 +234,7 @@ class FreightInvariantTests(DomainHelpers, TestCase):
         message_id = service.receive_message(self.run, inquiry.chat_id, "The volume is now 5 m³.", command_id())["entityId"]
         self.assert_domain_error("stale_policy", service.publish_policy, self.run, old_revision, [], "Old facts")
         self.policy()
-        self.assert_domain_error("pending_input", service.reserve_space, self.run, inquiry.id, quote["id"], command_id())
+        self.assert_domain_error("pending_input", service.reserve_space, self.run, inquiry.id, quote["id"], command_id(), hold_message_id=self.hold_source_id(inquiry.id))
         service.update_requirements(self.run, inquiry.id, [message_id], {"volume": 5}, "Changed volume")
         self.assertEqual(Inquiry.objects.get(pk=inquiry.id).volume, Decimal("5"))
 
@@ -153,7 +243,7 @@ class FreightInvariantTests(DomainHelpers, TestCase):
 
         inquiry, _ = self.customer()
         quote = self.offer(inquiry)
-        hold = service.reserve_space(self.run, inquiry.id, quote["id"], command_id())
+        hold = service.reserve_space(self.run, inquiry.id, quote["id"], command_id(), hold_message_id=self.hold_source_id(inquiry.id))
         self.assertEqual(hold["status"], "active")
         self.assertFalse(Event.objects.filter(run_id=self.run, kind="policy.published").exists())
         self.assertFalse(AgentSession.objects.filter(run_id=self.run).exists())
@@ -163,7 +253,7 @@ class FreightInvariantTests(DomainHelpers, TestCase):
         ready, _ = self.customer()
         quote = self.offer(ready)
         other, _ = self.customer("Other", interpret=False)
-        hold = service.reserve_space(self.run, ready.id, quote["id"], command_id())
+        hold = service.reserve_space(self.run, ready.id, quote["id"], command_id(), hold_message_id=self.hold_source_id(ready.id))
         self.assertEqual(hold["status"], "active")
         self.assertTrue(other.chat.messages.filter(processed=False).exists())
 
@@ -175,7 +265,7 @@ class FreightInvariantTests(DomainHelpers, TestCase):
         amendment = service.receive_message(self.run, other.chat_id, "Volume is now 6 m³.", command_id())["entityId"]
         service.update_requirements(self.run, other.id, [amendment], {"volume": 6}, "Changed volume.")
         self.assertTrue(service.get_agent_context(self.run)["outstandingAssessments"])
-        self.assertEqual(service.reserve_space(self.run, ready.id, quote["id"], command_id())["status"], "active")
+        self.assertEqual(service.reserve_space(self.run, ready.id, quote["id"], command_id(), hold_message_id=self.hold_source_id(ready.id))["status"], "active")
 
     def test_known_missing_customer_requirements_do_not_require_an_assessment(self):
         a, _ = self.customer("A", 4)
@@ -190,8 +280,8 @@ class FreightInvariantTests(DomainHelpers, TestCase):
         b, _ = self.customer("B", 6)
         qa, qb = self.offer(a), self.offer(b)
         self.policy(waits=[a.id])
-        self.assert_domain_error("allocation_restricted", service.reserve_space, self.run, a.id, qa["id"], command_id())
-        hold = service.reserve_space(self.run, b.id, qb["id"], command_id())
+        self.assert_domain_error("allocation_restricted", service.reserve_space, self.run, a.id, qa["id"], command_id(), hold_message_id=self.hold_source_id(a.id))
+        hold = service.reserve_space(self.run, b.id, qb["id"], command_id(), hold_message_id=self.hold_source_id(b.id))
         self.assertEqual(hold["volume"], 6)
         self.assertEqual(service.snapshot()["containers"][0]["available"], 0)
 
@@ -199,11 +289,11 @@ class FreightInvariantTests(DomainHelpers, TestCase):
         inquiry, _ = self.customer()
         quote = self.offer(inquiry)
         self.policy(waits=[inquiry.id])
-        self.assert_domain_error("allocation_restricted", service.reserve_space, self.run, inquiry.id, quote["id"], command_id())
+        self.assert_domain_error("allocation_restricted", service.reserve_space, self.run, inquiry.id, quote["id"], command_id(), hold_message_id=self.hold_source_id(inquiry.id))
         self.policy()
         self.assertFalse(Reservation.objects.filter(inquiry=inquiry).exists())
         self.assertFalse(Booking.objects.filter(inquiry=inquiry).exists())
-        self.assertEqual(service.reserve_space(self.run, inquiry.id, quote["id"], command_id())["status"], "active")
+        self.assertEqual(service.reserve_space(self.run, inquiry.id, quote["id"], command_id(), hold_message_id=self.hold_source_id(inquiry.id))["status"], "active")
 
     def test_existing_hold_only_consumes_actual_remaining_capacity(self):
         a, _ = self.customer("A", 4)
@@ -220,8 +310,8 @@ class FreightInvariantTests(DomainHelpers, TestCase):
         quote = self.offer(inquiry)
         
         command = command_id()
-        first = service.reserve_space(self.run, inquiry.id, quote["id"], command)
-        self.assertEqual(first, service.reserve_space(self.run, inquiry.id, quote["id"], command))
+        first = service.reserve_space(self.run, inquiry.id, quote["id"], command, hold_message_id=self.hold_source_id(inquiry.id))
+        self.assertEqual(first, service.reserve_space(self.run, inquiry.id, quote["id"], command, hold_message_id=self.hold_source_id(inquiry.id)))
         self.assertEqual(Reservation.objects.filter(status="active").count(), 1)
         acceptance = service.receive_message(self.run, inquiry.chat_id, f"Accept {first['id']}", command_id())["entityId"]
         booking_command = command_id()
@@ -308,12 +398,12 @@ class FreightInvariantTests(DomainHelpers, TestCase):
         quote = self.offer(inquiry)
         old_hold = self.hold(inquiry, quote)
         service.advance_clock(self.run, command_id(), 5)
-        self.assert_domain_error("fresh_interest_required", service.reserve_space, self.run, inquiry.id, quote["id"], command_id(), renewal_message_id=Message.objects.filter(chat=inquiry.chat, sender="shipper").first().id)
-        self.assert_domain_error("fresh_interest_required", service.reserve_space, self.run, inquiry.id, quote["id"], command_id())
+        self.assert_domain_error("fresh_interest_required", service.reserve_space, self.run, inquiry.id, quote["id"], command_id(), hold_message_id=Message.objects.filter(chat=inquiry.chat, sender="shipper").first().id)
+        self.assert_domain_error("fresh_interest_required", service.reserve_space, self.run, inquiry.id, quote["id"], command_id(), hold_message_id=self.hold_source_id(inquiry.id))
         fresh = service.receive_message(self.run, inquiry.chat_id, "Please try to reserve again; I still want this shipment.", command_id())["entityId"]
         service.update_requirements(self.run, inquiry.id, [fresh], {}, "New customer request to reserve again.", interpretation="renewal_request")
         service.prepare_options(self.run, inquiry.id)
-        renewed = service.reserve_space(self.run, inquiry.id, quote["id"], command_id(), renewal_message_id=fresh)
+        renewed = service.reserve_space(self.run, inquiry.id, quote["id"], command_id(), hold_message_id=fresh)
         self.assertEqual(renewed["status"], "active")
         self.assertEqual(Reservation.objects.filter(inquiry=inquiry, status="active").count(), 1)
         self.assertNotEqual(renewed["id"], old_hold["id"])
@@ -327,7 +417,7 @@ class FreightInvariantTests(DomainHelpers, TestCase):
         service.advance_clock(self.run, command_id(), 5)
         status = service.receive_message(self.run, inquiry.chat_id, "Did my previous hold expire?", command_id())["entityId"]
         service.update_requirements(self.run, inquiry.id, [status], {}, "Status question only; no new hold requested.")
-        self.assert_domain_error("fresh_interest_required", service.reserve_space, self.run, inquiry.id, quote["id"], command_id(), renewal_message_id=status)
+        self.assert_domain_error("fresh_interest_required", service.reserve_space, self.run, inquiry.id, quote["id"], command_id(), hold_message_id=status)
         self.assertEqual(Reservation.objects.get(pk=old_hold["id"]).status, "expired")
         self.assertFalse(Reservation.objects.filter(inquiry=inquiry, status="active").exists())
 
@@ -339,10 +429,10 @@ class FreightInvariantTests(DomainHelpers, TestCase):
         fresh = service.receive_message(self.run, inquiry.chat_id, "Please hold again.", command_id())["entityId"]
         service.update_requirements(self.run, inquiry.id, [fresh], {}, "Previously acknowledged without recording intent.")
         source = Message.objects.get(pk=fresh)
-        self.assert_domain_error("fresh_interest_required", service.reserve_space, self.run, inquiry.id, quote["id"], command_id(), renewal_message_id=fresh)
+        self.assert_domain_error("fresh_interest_required", service.reserve_space, self.run, inquiry.id, quote["id"], command_id(), hold_message_id=fresh)
         service.update_requirements(self.run, inquiry.id, [fresh], {}, "Actual new request to hold again.", interpretation="renewal_request")
         service.prepare_options(self.run, inquiry.id)
-        renewed = service.reserve_space(self.run, inquiry.id, quote["id"], command_id(), renewal_message_id=fresh)
+        renewed = service.reserve_space(self.run, inquiry.id, quote["id"], command_id(), hold_message_id=fresh)
         source.refresh_from_db()
         self.assertEqual(source.interpretation, "renewal_request")
         self.assertEqual(source.text, "Please hold again.")
@@ -357,7 +447,7 @@ class FreightInvariantTests(DomainHelpers, TestCase):
         earlier = service.receive_message(self.run, inquiry.chat_id, "Please keep holding while I decide.", command_id())["entityId"]
         service.update_requirements(self.run, inquiry.id, [earlier], {}, "Interest while the old hold was still live.", interpretation="renewal_request")
         service.advance_clock(self.run, command_id(), 5)
-        self.assert_domain_error("fresh_interest_required", service.reserve_space, self.run, inquiry.id, quote["id"], command_id(), renewal_message_id=earlier)
+        self.assert_domain_error("fresh_interest_required", service.reserve_space, self.run, inquiry.id, quote["id"], command_id(), hold_message_id=earlier)
         self.assertEqual(Reservation.objects.get(pk=old["id"]).status, "expired")
 
     def test_fresh_postexpiry_quote_acceptance_supports_new_hold_and_booking_without_policy(self):
@@ -368,7 +458,7 @@ class FreightInvariantTests(DomainHelpers, TestCase):
         acceptance = service.receive_message(self.run, inquiry.chat_id, f"I accept quote {quote['id']}; please book it now.", command_id())["entityId"]
         service.update_requirements(self.run, inquiry.id, [acceptance], {}, "New post-expiry acceptance of the same quote.", interpretation="quote_acceptance")
         service.prepare_options(self.run, inquiry.id)
-        renewed = service.reserve_space(self.run, inquiry.id, quote["id"], command_id(), renewal_message_id=acceptance)
+        renewed = service.reserve_space(self.run, inquiry.id, quote["id"], command_id(), hold_message_id=acceptance)
         booking = service.confirm_booking(self.run, inquiry.id, renewed["id"], acceptance, command_id())
         self.assertEqual(booking["status"], "confirmed")
         self.assertEqual(booking["quoteId"], quote["id"])
@@ -387,7 +477,7 @@ class FreightInvariantTests(DomainHelpers, TestCase):
         service.update_estimate(self.run, estimate.id, command_id(), {"collectionMinor": 26000})
         service.record_proposal(self.run, inquiry.id, "C1")
         changed = service.send_quote(self.run, inquiry.id, "C1", command_id())
-        self.assert_domain_error("fresh_interest_required", service.reserve_space, self.run, inquiry.id, changed["id"], command_id(), renewal_message_id=acceptance)
+        self.assert_domain_error("fresh_interest_required", service.reserve_space, self.run, inquiry.id, changed["id"], command_id(), hold_message_id=acceptance)
         self.assertEqual(Reservation.objects.get(pk=old["id"]).status, "expired")
         self.assertFalse(Reservation.objects.filter(inquiry=inquiry, status="active").exists())
 
@@ -415,7 +505,7 @@ class FreightInvariantTests(DomainHelpers, TestCase):
         service.update_estimate(self.run, estimate.id, command_id(), {"collectionMinor": 26000})
         service.record_proposal(self.run, inquiry.id, "C1")
         
-        self.assert_domain_error("stale_quote", service.reserve_space, self.run, inquiry.id, quote["id"], command_id())
+        self.assert_domain_error("stale_quote", service.reserve_space, self.run, inquiry.id, quote["id"], command_id(), hold_message_id=self.hold_source_id(inquiry.id))
         estimate.refresh_from_db()
         self.assertEqual(len(estimate.history), previous_history_length + 1)
         self.assertEqual(Quote.objects.get(pk=quote["id"]).cost_snapshot["collectionMinor"], 25000)
@@ -468,7 +558,7 @@ class FreightInvariantTests(DomainHelpers, TestCase):
         service.publish_policy(self.run, service.get_world().allocation_revision, [
             {"inquiryId": inquiry.id, "containerId": "C1", "action": "wait", "reason": "Confirmed collection misses cutoff."},
         ], "The alternate departure is supported by current evidence.")
-        hold = service.reserve_space(self.run, inquiry.id, quote["id"], command_id())
+        hold = service.reserve_space(self.run, inquiry.id, quote["id"], command_id(), hold_message_id=self.hold_source_id(inquiry.id))
         self.assertEqual(hold["containerId"], "C2")
         self.assertFalse(Reservation.objects.filter(inquiry=inquiry, container_id="C1").exists())
 
@@ -485,7 +575,7 @@ class FreightInvariantTests(DomainHelpers, TestCase):
         q2 = self.offer(inquiry, "C2")
         restrictions = [{"inquiryId": inquiry.id, "containerId": "C1", "action": "needs_evidence", "reason": "Collection misses cutoff."}]
         service.publish_policy(self.run, service.get_world().allocation_revision, restrictions, "C1 evidence requires reassessment.")
-        hold = service.reserve_space(self.run, inquiry.id, q2["id"], command_id())
+        hold = service.reserve_space(self.run, inquiry.id, q2["id"], command_id(), hold_message_id=self.hold_source_id(inquiry.id))
         self.assertEqual(hold["containerId"], "C2")
         self.assertEqual(Quote.objects.get(pk=q1["id"]).terms["departureAt"], "2026-10-13T06:00:00Z")
 
@@ -576,7 +666,7 @@ class FreightInvariantTests(DomainHelpers, TestCase):
         self.assertEqual(unrestricted["policy"]["restrictions"], [])
         self.assertNotIn("INTERNAL-COMPARISON", json.dumps(unrestricted))
         with self.assertRaises(DomainError) as caught:
-            service.reserve_space(self.run, a.id, qa["id"], command_id())
+            service.reserve_space(self.run, a.id, qa["id"], command_id(), hold_message_id=self.hold_source_id(a.id))
         self.assertEqual(caught.exception.code, "allocation_restricted")
         self.assertEqual(caught.exception.message, service.INQUIRY_POLICY_REASONS["wait"])
         self.assertNotIn("INTERNAL-COMPARISON", caught.exception.message)
@@ -604,8 +694,8 @@ class LaneBoundaryTests(DomainHelpers, TestCase):
         saved = next(item for item in payload["inquiries"] if item["id"] == inquiry.id)
         self.assertIsNone(saved["origin"])
         self.assertIsNone(saved["destination"])
-        message = service.receive_message(self.run, inquiry.chat_id, "Origin Mumbai, destination Dubai.", command_id())["entityId"]
-        service.update_requirements(self.run, inquiry.id, [message], {"origin": "Mumbai", "destination": "Dubai"}, "Endpoints supplied.")
+        message = service.receive_message(self.run, inquiry.chat_id, "Origin Mumbai, destination Dubai. Please hold space for this shipment.", command_id())["entityId"]
+        service.update_requirements(self.run, inquiry.id, [message], {"origin": "Mumbai", "destination": "Dubai"}, "Endpoints supplied with hold request.", interpretation="hold_request")
         quote = self.offer(inquiry, "C3")
         hold = self.hold(inquiry, quote)
         self.assertEqual(hold["containerId"], "C3")
@@ -639,7 +729,7 @@ class LaneBoundaryTests(DomainHelpers, TestCase):
         self.assert_domain_error("infeasible_proposal", service.send_quote, self.run, unknown.id, "C4", command_id())
         self.assertFalse(service.get_agent_context(self.run)["outstandingAssessments"])
         
-        hold = service.reserve_space(self.run, known.id, quote["id"], command_id())
+        hold = service.reserve_space(self.run, known.id, quote["id"], command_id(), hold_message_id=self.hold_source_id(known.id))
         self.assertEqual(hold["containerId"], "C4")
         self.assertFalse(Quote.objects.filter(inquiry=unknown).exists())
         self.assertFalse(Reservation.objects.filter(inquiry=unknown).exists())
@@ -664,8 +754,8 @@ class LaneBoundaryTests(DomainHelpers, TestCase):
                 self.assertEqual(set(context["demandProfiles"]), {route})
                 self.assertEqual({item["containerId"] for item in context["estimates"]}, {container})
         
-        ha = service.reserve_space(self.run, a.id, qa["id"], command_id())
-        hb = service.reserve_space(self.run, b.id, qb["id"], command_id())
+        ha = service.reserve_space(self.run, a.id, qa["id"], command_id(), hold_message_id=self.hold_source_id(a.id))
+        hb = service.reserve_space(self.run, b.id, qb["id"], command_id(), hold_message_id=self.hold_source_id(b.id))
         for inquiry, hold in ((a, ha), (b, hb)):
             message = service.receive_message(self.run, inquiry.chat_id, f"Accept {hold['id']}", command_id())["entityId"]
             booking = service.confirm_booking(self.run, inquiry.id, hold["id"], message, command_id())
@@ -692,7 +782,7 @@ class LaneBoundaryTests(DomainHelpers, TestCase):
         saved = Quote.objects.get(pk=quote["id"])
         saved.terms = {**saved.terms, "origin": "Shanghai", "destination": "Hamburg"}
         saved.save(update_fields=["terms"])
-        self.assert_domain_error("stale_quote", service.reserve_space, self.run, inquiry.id, quote["id"], command_id())
+        self.assert_domain_error("stale_quote", service.reserve_space, self.run, inquiry.id, quote["id"], command_id(), hold_message_id=self.hold_source_id(inquiry.id))
         self.assertFalse(Reservation.objects.filter(inquiry=inquiry).exists())
 
     def test_endpoint_amendment_invalidates_offer_but_preserves_historical_quote_and_hold(self):
@@ -742,7 +832,7 @@ class CapacityRaceTests(DomainHelpers, TransactionTestCase):
             try:
                 barrier.wait(timeout=10)
                 try:
-                    return service.reserve_space(self.run, inquiry_id, quote_id, command_id())["id"]
+                    return service.reserve_space(self.run, inquiry_id, quote_id, command_id(), hold_message_id=self.hold_source_id(inquiry_id))["id"]
                 except DomainError as error:
                     return error.code
             finally:
@@ -768,7 +858,7 @@ class CapacityRaceTests(DomainHelpers, TransactionTestCase):
             close_old_connections()
             try:
                 barrier.wait(timeout=10)
-                return service.reserve_space(self.run, inquiry.id, quote["id"], command)
+                return service.reserve_space(self.run, inquiry.id, quote["id"], command, hold_message_id=self.hold_source_id(inquiry.id))
             finally:
                 close_old_connections()
 

@@ -34,12 +34,12 @@ class FixtureNeutralityTests(DomainHelpers, TestCase):
                 chats = [services.create_chat(self.run, command_id(), name)["entityId"] for name in names]
                 customers = []
                 for chat in reversed(chats) if receipt_reverse else chats:
-                    receipt = services.receive_message(self.run, chat, "Collect 0.5 m3 from Singapore to Rotterdam, ready 12 October at 09:00 UTC, deliver by 20 October at 18:00 UTC.", command_id())
+                    receipt = services.receive_message(self.run, chat, "Collect 0.5 m3 from Singapore to Rotterdam, ready 12 October at 09:00 UTC, deliver by 20 October at 18:00 UTC. Please hold space for me if available.", command_id())
                     inquiry = Inquiry.objects.get(chat_id=chat)
                     services.update_requirements(self.run, inquiry.id, [receipt["entityId"]], {
                         "volume": "0.5", "origin": "Singapore", "destination": "Rotterdam", "pickupZone": "Z1",
                         "cargoReadyAt": "2026-10-12T09:00:00Z", "latestDeliveryAt": "2026-10-20T18:00:00Z",
-                    }, "Customer supplied complete shipment facts.")
+                    }, "Customer supplied complete shipment facts and requested a hold.", interpretation="hold_request")
                     customers.append(inquiry)
                 for inquiry in reversed(customers) if assessment_reverse else customers:
                     services.prepare_options(self.run, inquiry.id)
@@ -48,7 +48,7 @@ class FixtureNeutralityTests(DomainHelpers, TestCase):
                     self.assertTrue(all(item["status"] == "confirmed" for item in self.projection(inquiry)["estimates"]))
                 quotes = [services.send_quote(self.run, inquiry.id, "C1", command_id()) for inquiry in customers]
                 for inquiry, quote in zip(customers, quotes):
-                    hold = services.reserve_space(self.run, inquiry.id, quote["id"], command_id())
+                    hold = services.reserve_space(self.run, inquiry.id, quote["id"], command_id(), hold_message_id=self.hold_source_id(inquiry.id))
                     self.assertEqual(hold["status"], "active")
 
     def test_first_and_later_equivalent_customer_can_reserve_alone_in_every_fixture(self):

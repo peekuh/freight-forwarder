@@ -249,7 +249,7 @@ def update_requirements(run_id, inquiry_id, message_ids, changes, summary, inter
     fields = {"volume": "volume", "origin": "origin", "destination": "destination", "pickupZone": "pickup_zone", "cargoReadyAt": "cargo_ready_at", "latestDeliveryAt": "latest_delivery_at", "responseDueAt": "response_due_at", "budgetMinor": "budget_minor", "waitlistOptIn": "waitlist_opt_in", "status": "status"}
     if not isinstance(changes, dict) or set(changes) - fields.keys():
         raise DomainError("invalid_input", "Unsupported requirement field.", 400)
-    if interpretation not in ("requirements", "quote_acceptance", "renewal_request") or (interpretation == "quote_acceptance" and changes):
+    if interpretation not in ("requirements", "hold_request", "quote_acceptance", "renewal_request") or (interpretation == "quote_acceptance" and changes):
         raise DomainError("invalid_input", "Unsupported intent classification or changed quote-acceptance terms.", 400)
     ids = list(dict.fromkeys(str(value) for value in message_ids))
     if not ids:
@@ -263,13 +263,13 @@ def update_requirements(run_id, inquiry_id, message_ids, changes, summary, inter
         if len({message.quote_id for message in messages}) != 1:
             raise DomainError("invalid_evidence", "Each quote acceptance classification must name one quote's original source.")
     if all(message.processed for message in messages):
-        if interpretation == "renewal_request" and not changes:
+        if interpretation in ("hold_request", "renewal_request", "quote_acceptance") and not changes:
             reclassified = Message.objects.filter(
                 id__in=ids, interpretation__in=["acknowledgement", "requirements"],
-            ).update(interpretation="renewal_request", updated_at=django_timezone.now())
+            ).update(interpretation=interpretation, updated_at=django_timezone.now())
             if reclassified:
-                _activity(world, "Renewal intent classified", str(summary).strip(), inquiry.id, kind="evidence", evidence={"messageIds": ids})
-                _change(world, "inquiry.updated", inquiry.id, {"messageIds": ids, "intent": "renewal_request"}, allocation_changed=True)
+                _activity(world, "Customer intent classified", str(summary).strip(), inquiry.id, kind="evidence", evidence={"messageIds": ids})
+                _change(world, "inquiry.updated", inquiry.id, {"messageIds": ids, "intent": interpretation}, allocation_changed=True)
         return {"inquiryId": inquiry.id, "revision": inquiry.revision, "changed": False, "processedMessageIds": ids}
     if any(message.processed for message in messages):
         raise DomainError("already_processed", "Do not combine resolved and pending source messages.")
@@ -311,7 +311,7 @@ def update_requirements(run_id, inquiry_id, message_ids, changes, summary, inter
             inquiry.closed_reason = "customer_withdrawal"
     inquiry.summary = str(summary).strip()
     inquiry.save()
-    resolved_as = interpretation if interpretation in ("quote_acceptance", "renewal_request") else "requirements" if material else "acknowledgement"
+    resolved_as = interpretation if interpretation in ("hold_request", "quote_acceptance", "renewal_request") else "requirements" if material else "acknowledgement"
     Message.objects.filter(id__in=ids).update(processed=True, processed_at=world.now, interpretation=resolved_as, updated_at=django_timezone.now())
     _activity(world, "Requirements updated" if material else "Input interpreted", inquiry.summary or "Customer input acknowledged without changing commercial requirements.", inquiry.id, kind="evidence", evidence={"messageIds": ids, "inquiryRevision": inquiry.revision, "changedFields": material})
     # Resolving raw input changes the reviewed evidence even when its interpretation is no-change.
@@ -598,15 +598,18 @@ def send_quote(run_id, inquiry_id, container_id, command_id):
         inquiry.status = "quoted"
         inquiry.save(update_fields=["status", "updated_at"])
     provisional = "Collection evidence is provisional; a reservation still requires confirmed evidence. " if estimate.status == "provisional" else ""
+    requested_initial_hold = not inquiry.reservations.exists() and inquiry.chat.messages.filter(sender="shipper", processed=True, interpretation="hold_request", quote__isnull=True, reservation__isnull=True).exists()
     _message(world, inquiry, f"Quote {quote.id}: ${quote.price_minor / 100:.2f} for {quote.volume} m³, {terms['scope']} Departure {terms['departureAt']}; estimated destination warehouse arrival {terms['arrivalAt']}. Price valid until {iso(valid_until)}. {provisional}Space is NOT reserved and remains subject to availability. Customs, duties, insurance, and last-mile delivery are excluded.", quote=quote)
+    if not requested_initial_hold:
+        _message(world, inquiry, "Would you like me to hold this space for five simulated minutes? A hold is not a booking.")
     _activity(world, "Price quote sent — no space held", f"{quote.id}, ${quote.price_minor / 100:.2f}; no capacity change.", inquiry.id, container.id)
     _change(world, "quote.sent", inquiry.id, {"quoteId": quote.id, "containerId": container.id})
     return _save_receipt(key, quote_dict(quote))
 
 
 @transaction.atomic
-def reserve_space(run_id, inquiry_id, quote_id, command_id, renewal_message_id=None):
-    world, prior, key = _command(run_id, command_id, "reservation.create", {"inquiryId": inquiry_id, "quoteId": quote_id, "renewalMessageId": renewal_message_id})
+def reserve_space(run_id, inquiry_id, quote_id, command_id, hold_message_id):
+    world, prior, key = _command(run_id, command_id, "reservation.create", {"inquiryId": inquiry_id, "quoteId": quote_id, "holdMessageId": hold_message_id})
     if prior is not None:
         return prior
     inquiry = _get(Inquiry, world, inquiry_id)
@@ -616,15 +619,20 @@ def reserve_space(run_id, inquiry_id, quote_id, command_id, renewal_message_id=N
     if inquiry.reservations.filter(status="active").exists() or inquiry.bookings.filter(status="confirmed").exists():
         raise DomainError("commitment_exists", "This enquiry already has a live hold or confirmed booking.")
     previous_hold = inquiry.reservations.filter(status__in=["expired", "released"]).order_by("-held_at").first()
+    consent_error = "fresh_interest_required" if previous_hold else "hold_consent_required"
+    if hold_message_id is None:
+        raise DomainError(consent_error, "Cite the customer's request for a five-minute hold or acceptance of this exact quote; shipment details alone do not authorize a hold.")
+    consent = Message.objects.filter(run_id=world.run_id, pk=hold_message_id).first()
+    if consent is None or consent.chat_id != inquiry.chat_id or consent.sender != "shipper" or not consent.processed:
+        raise DomainError(consent_error, "Hold consent must cite this customer's processed message in this run.")
+    recognized = consent.interpretation in ("hold_request", "renewal_request", "quote_acceptance")
+    matching_quote = consent.quote_id == quote.id and consent.received_at >= quote.issued_at
+    prequote_request = consent.quote_id is None and consent.reservation_id is None and consent.interpretation == "hold_request" and consent.received_at <= quote.issued_at
+    if not recognized or not (matching_quote or prequote_request):
+        raise DomainError(consent_error, "A hold requires an actual hold request or acceptance of the exact current quote, not shipment facts, acknowledgement, or a status question.")
     if previous_hold:
-        if renewal_message_id is None:
-            raise DomainError("fresh_interest_required", "An expired or declined hold cannot be renewed automatically; cite fresh customer interest.")
-        renewal = _get(Message, world, renewal_message_id)
         boundary = previous_hold.expires_at if previous_hold.status == "expired" else previous_hold.status_changed_at
-        fresh_intent = renewal.interpretation == "renewal_request" or (
-            renewal.interpretation == "quote_acceptance" and renewal.quote_id == quote.id
-        )
-        if renewal.chat_id != inquiry.chat_id or renewal.sender != "shipper" or not renewal.processed or not fresh_intent or boundary is None or renewal.received_at < boundary or renewal.reservation_id == previous_hold.id:
+        if boundary is None or consent.received_at < boundary or consent.reservation_id == previous_hold.id:
             raise DomainError("fresh_interest_required", "Renewal requires a new post-expiry request to hold again or acceptance of this exact quote.")
     if _pending(inquiry).exists():
         raise DomainError("pending_input", "Interpret this customer's pending input before reserving.")
