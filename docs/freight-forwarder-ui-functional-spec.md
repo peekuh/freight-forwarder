@@ -267,10 +267,12 @@ Keep future script events hidden from this runtime view and from the agent. No g
 - All displayed business deadlines use simulation time consistently across personas and observer context.
 - A paused clock pauses reservation countdowns. Time advancement can trigger expiry without a new customer message.
 - Background activity on another enquiry does not freeze the current conversation or prevent submitting a new enquiry.
-- An issued quote may appear without a hold and consumes no capacity. A hold appears only after a successful reservation; a booking appears only after actual confirmation. Existing valid holds remain confirmable during allocation review.
+- An issued quote consumes no capacity and never needs orchestration approval. A handler may proactively hold when warranted, but must respect quote-only/no-hold instructions. A hold appears only after successful reservation; booking requires actual acceptance. No global review-pending copy blocks ordinary work. Only applicable current restrictions can veto new acquisition through orchestration, and existing valid holds remain confirmable.
 - Refreshing or switching context loads current authoritative state rather than replaying actions.
 - If an external runner resets the scenario, clear the prior run's active timers and actionable offers, and indicate that a new demo run has loaded. Historical data from a previous run must not masquerade as current state.
 - Do not use wall-clock animations or fixed delays to fake processing or simulate expiry independently of the shared clock.
+- Clearing a restriction restores local judgment, not automatic reservation. Display the resulting actual state in existing views; no new approval UI is needed.
+- Fresh post-expiry interest is locally revalidated against current evidence and capacity. A valid new request can produce a new hold without orchestrator permission; old or missing interest cannot silently renew.
 
 ## 13. Loading, uncertainty, and failure behavior
 

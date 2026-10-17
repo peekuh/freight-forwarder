@@ -43,13 +43,13 @@ Potential benefits include less manual coordination, faster responses, fewer con
 
 Responsible for understanding and serving its own enquiry. Its tools include requirement updates, preparing options, sending quotes, acquiring or releasing holds, confirming bookings, replying, recording progress, and waiting for an event.
 
-It sees its own customer facts and neutral operational permissions. It must not disclose competitors, their commercial terms, or the allocator's private contribution comparisons.
+It sees its own customer facts and neutral operational restrictions. It must not disclose competitors, their commercial terms or the allocator's private contribution comparisons.
 
 ### Central allocation agent: one shared orchestrator
 
 Responsible for commercial coordination across enquiries. It sees the shared ledger, current assessments, pending inputs, and commitments. It decides allocation restrictions and which enquiries need investigation or notification.
 
-It is not a deterministic winner-selection script. However, its proposed permissions must pass deterministic checks, including whether the combined set of new allowed reservations could fit the available volume.
+The orchestrator is exception-driven, not a routine approval service or deterministic winner-selection script. It publishes a complete sparse snapshot of actual `wait` or `needs_evidence` restrictions only when warranted. No applicable restriction means no orchestration veto, not guaranteed feasibility. Enquiry handlers own ordinary assessment, quotes, proactive hold discretion and fresh post-expiry renewal. Added, changed and explicitly cleared restrictions atomically notify affected active handlers. Clearing restores discretion without creating a reservation. Existing holds remain protected; quote observation is awareness only.
 
 ### Deterministic business layer and worker
 
@@ -69,8 +69,8 @@ Business services calculate prices, costs, feasibility, and capacity; validate o
 
 Important rules:
 
-- Only acquiring a new reservation checks the shared allocation guard.
-- Existing valid holds can still be accepted while another allocation review is pending.
+- Only new capacity acquisition checks applicable current orchestration restrictions, alongside ordinary business safeguards.
+- Existing valid holds remain confirmable despite later comparative changes.
 - A temporary hold does not require an extra quote-acceptance step; booking requires customer acceptance.
 - Default holds last five **simulated** minutes. Business time advances manually in the demo.
 - Expired holds require fresh customer interest before renewal.

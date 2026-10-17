@@ -68,11 +68,15 @@ Each conversation shows its shipper label, enquiry identifier once available, tr
 
 These are UI descriptions, not a requirement to add new domain statuses for every processing step.
 
-A quote message includes quote ID, price, scope, volume, proposed schedule, and price validity. It explicitly says “Space is not reserved and remains subject to availability.” Sending a quote has no capacity effect and is allowed while allocation is under review.
+A quote message includes quote ID, price, scope, volume, proposed schedule and price validity. It explicitly says "Space is not reserved and remains subject to availability." Sending a quote has no capacity effect and never needs orchestration approval.
 
 A successful reservation message includes its ID, linked quote, volume, and actual expiry. It states that space is held and that acceptance before expiry can book it. Natural acceptance clearly referring to the current terms is sufficient; copying an ID is not mandatory. Holds default to five minutes from creation, shortened if provider confirmation is due earlier. Accepting an unreserved quote is not a booking. Capacity must first be reserved, or the agent must explain why it cannot.
 
 Proactive replies appear in the same conversation. Historical quoted terms remain unchanged; the status of a linked reservation or booking is shown separately. No checkout form or additional customer workflow is introduced.
+
+The enquiry handler decides whether a proactive hold is warranted. Honor quote-only/no-hold instructions; not every quote must become a hold. No positive orchestrator permission or global review-pending blocker appears in the UI. Show actual applicable restrictions and real evidence/capacity limits through existing status and activity views. Clearing a restriction restores local discretion without creating a reservation.
+
+Fresh interest after expiry requires local revalidation and a new reservation ID, not orchestrator approval. Existing valid holds remain protected and confirmable when comparative information arrives later. The UI layout and ordinary operator messages stay unchanged; do not add an approval queue or timing controls.
 
 Never show another shipper's identity, quoted price, private messages, or the forwarder's internal cost and profit calculations in a shipper conversation.
 

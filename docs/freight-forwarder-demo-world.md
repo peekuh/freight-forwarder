@@ -93,7 +93,7 @@ A separate record holding capacity against a specific quote.
 
 Fields: `id`, `quote_id`, `inquiry_id`, `container_id`, `volume_m3`, `created_at`, `expires_at`, `status: active | converted | released | expired`.
 
-Creation atomically checks the shared allocation guard and applicable enquiry/container restrictions, current evidence, price validity, contribution policy, and remaining capacity. It then holds the volume for five simulation minutes, or less if the provider's confirmation deadline requires it. There is no separate enquiry-agent approval request to the orchestrator.
+Creation atomically checks applicable current enquiry/container restrictions, current own evidence and input, price validity, contribution policy, deadlines and remaining capacity. It holds volume for five simulation minutes, shortened by a provider confirmation deadline if necessary. No restriction means no orchestration veto, not guaranteed feasibility. No positive approval is required.
 
 A new enquiry cannot revoke an existing hold. Release, expiry, and conversion are explicit transitions. A customer-requested material amendment cannot silently change a reservation's volume or terms.
 
@@ -101,7 +101,7 @@ A new enquiry cannot revoke an existing hold. Release, expiry, and conversion ar
 
 Fields: `id`, `inquiry_id`, `quote_id`, `reservation_id`, `acceptance_message_id`, `container_id`, `volume_m3`, `agreed_price_minor`, `confirmed_at`, `status: confirmed | cancelled`, `cancelled_at`, `cancellation_event_id`.
 
-Customer acceptance converts a valid reservation into one booking. This checks the existing commitment, customer identity, accepted terms, expiry, and duplicate acceptance; it does not reapply the allocation-review guard. An unreserved quote cannot be confirmed as a booking: capacity must first be reserved successfully. Cancellation becomes effective only through a confirmed-cancellation event.
+Customer acceptance converts a valid reservation into one booking. Check the existing commitment, customer identity, accepted terms, expiry and duplicate acceptance without reapplying restrictions on new capacity acquisition. An unreserved quote first needs a successful reservation. Cancellation takes effect only through a confirmed event.
 
 ### ConversationMessage
 
@@ -134,12 +134,14 @@ Seed this as a small route-level historical estimate, not a predictive service. 
 2. Enquiries, draft calculations, and sent price quotes consume no capacity. Booking converts a hold rather than subtracting the volume twice.
 3. At most one live reservation per enquiry and one confirmed booking per reservation. Duplicate acceptance or cancellation cannot change capacity twice. Expiry releases the hold; the enquiry may remain quoted or waitlisted. Confirmed cancellation closes its enquiry with reason `booking_cancelled`.
 4. Acceptance eligibility uses authoritative message receipt time and the matching customer's reservation. At exactly expiry, a new acceptance is late. An earlier unresolved acceptance and an expiry must be resolved in receipt order before releasing that reservation's capacity to someone else.
-5. Before reserving, current evidence must support route, volume, warehouse cutoff, delivery deadline, quote terms, contribution floor, and a usable confirmation window. The shared allocation guard must be clear for that enquiry/container, and validation plus allocation must be atomic.
+5. Before reserving, current evidence must support route, volume, warehouse cutoff, delivery deadline, quote terms, contribution floor and a usable confirmation window. Check only applicable current restrictions, then validate and acquire capacity atomically.
 6. A quote is not a reservation; a reservation is not a booking; customer acceptance is required for booking. Accepting price alone does not manufacture capacity.
 7. Changed commercial preferences do not override a reservation. Threats to an existing commitment are surfaced as exceptions, not silent repricing, cancellation, or reassignment.
-8. Reconsidering a waiting enquiry requires fresh requirements, readiness, cost, and deadline checks. Quote sending may proceed during allocation review; reservation may not.
+8. Reconsideration requires current requirements, readiness, costs and deadlines. Quotes never need orchestration approval. Handlers may proactively hold when warranted, but honor quote-only/no-hold instructions. No mandatory quote-to-hold transition exists.
 9. In every fixture, equal relevant facts imply equal evidence and pre-commitment eligibility regardless of names, IDs, enquiry creation order, scheduling, or scenario labels. Complete supported enquiries have ordinary confirmed provider evidence. Historical commitments and genuine provider/customer changes remain material facts. No future winner, hidden delay, or actor-specific uncertainty is seeded.
 10. Before each actual model call, supply current own facts and arrived safe addressed notices. Pair that snapshot's allocation revision and own notice frontier with the successful model response. A new reserve checks the paired basis transactionally and reroutes stale intent to fresh model assessment. A real hold committed before later information remains protected. Do not wait for a competitor or alert that does not exist.
+11. World.policy contains a complete sparse `restrictions` snapshot with inquiryId, nullable containerId, action `wait` or `needs_evidence`, reason and optional revisitAt, plus reviewedAllocationRevision and summary. Preserve unrelated entries on update. Added, changed and cleared entries require atomic addressed notices to affected active handlers. Explicit reduced or empty snapshots clear restrictions. Clearing restores discretion, not automatic reservation. A revisit time schedules reconsideration, never automatic clearing.
+12. Fresh post-expiry interest and revalidated space may support a new hold without an orchestrator round trip. The old hold stays expired. No fresh request means no automatic renewal. Expiry alone is not an orchestration restriction.
 
 See [Fixture integrity](fixture-integrity.md) for the corrected implementation contract and the limits of historical demonstrations.
 
@@ -157,7 +159,7 @@ Required event types:
 
 | Event | Payload / meaning |
 |---|---|
-| `message.received` | Customer message persisted before interpretation; wakes its own handler and conservatively marks allocation for review |
+| `message.received` | Customer message persisted before interpretation; directly wakes its own handler and is observable by the orchestrator, without a global freeze |
 | `inquiry.created` / `inquiry.updated` | Requirements interpreted and recorded from the customer conversation |
 | `proposal.updated` | Materially changed feasibility, price, costs, or candidate departure |
 | `waitlist.opted_in` / `inquiry.withdrawn` | Customer waiting-list consent or withdrawal |
@@ -168,7 +170,7 @@ Required event types:
 | `container.schedule_updated` | Warehouse cutoff, departure, or expected delivery changed |
 | `clock.advanced` | Shared business time advances; deterministic expiry processing follows |
 
-Remaining capacity is never set directly. Business handlers record fact changes, any required allocation-review guard, and an outbox event atomically. The deterministic dispatcher delivers events to the intelligent orchestrator; the orchestrator chooses relevant enquiry handlers and records addressed work in shared state. Direct customer messages also wake their own handler. Progress logs and unchanged reads do not create allocation-review loops.
+Remaining capacity is never set directly. Fact changes, relevant allocation revision changes and outbox events commit atomically. The orchestrator observes events, including quote.sent, but contacts handlers only when new information materially changes a conclusion or creates/clears a particular restriction. Ordinary input, assessment, quotes, holds and expiry need no routine policy publication. Quotes and policy publication must not create self-waking revision loops.
 
 For demo observation, expose a textual decision journal: `inquiry_id, previous_conclusion, new_conclusion, trigger_event_id, evidence_refs_with_revisions, short_reason, action, timestamp`. This is a concise explanation of evidence and action, not hidden model reasoning. A plain log alongside the customer chat is enough; no operations dashboard is required.
 
@@ -238,7 +240,7 @@ The operator pastes and sends this message directly in the chat. The system inte
 
 ### 09:06 — The system proactively quotes and reserves in separate actions
 
-**World / system:** A's handler sends quote Q-A1 at $500. Capacity remains unchanged. The quote states that no space is held. After allocation review is clear for A, its separate reservation tool creates R-A1 for 4 m³, expiring at 09:11.
+**World / system:** A's handler sends quote Q-A1 at $500 without changing capacity. If its own judgment supports a hold, current evidence and available capacity pass, and no applicable restriction exists, its separate reservation tool creates R-A1 for 4 m³, expiring at 09:11. No orchestration permission is needed.
 
 **Forwarder:** “Quote Q-A1 is $500 for collection, consolidation, and transport of your 4 m³ shipment to the destination warehouse. Departure: 13 October at 06:00 UTC. Estimated arrival: 18 October at 12:00 UTC. Price quote only: space is not reserved and remains subject to availability. Customs, duties, insurance, and last-mile delivery are not included.”
 
@@ -250,7 +252,7 @@ The operator pastes and sends this message directly in the chat. The system inte
 
 **A:** “Accept R-A1.”
 
-**World / system:** Timely acceptance converts R-A1 into booking BK-A1. The review guard cannot block honouring that existing commitment, and capacity is not consumed twice.
+**World / system:** Timely acceptance converts R-A1 into booking BK-A1. Later comparative restrictions cannot block honouring that existing commitment. Capacity is not consumed twice.
 
 **Forwarder:** “Confirmed: booking BK-A1 for 4 m³ at $500. Departure: 13 October at 06:00 UTC; estimated destination-warehouse arrival: 18 October at 12:00 UTC. Your shipment is now booked.”
 
@@ -270,7 +272,7 @@ The operator pastes and sends this message directly in the chat. The system inte
 - **Case 2:** B's reservation expires, releasing capacity. A can obtain a reservation against a valid quote, but is booked only after acceptance.
 - **Case 3:** A's earlier deadline cannot shorten B's existing hold. A may receive a price quote without a capacity promise.
 - **Case 4:** Confirmed cancellation triggers reconsideration and fresh evidence checks. The handler sends a quote, separately reserves, and books after customer acceptance.
-- **Case 5:** New collection evidence invalidates a C1 recommendation or unreserved quote. The agent can quote C2, but reserve it only with current evidence, valid terms, and allocation clearance.
+- **Case 5:** New collection evidence invalidates a C1 recommendation or unreserved quote. The handler may quote C2 and independently reserve only with current evidence, valid terms, real capacity and no applicable restriction.
 
 Test state and customer-visible commitments, not exact generated wording. The observer must be able to identify the triggering event, the changed evidence, and the action. Future scripted events must remain hidden from the agent.
 

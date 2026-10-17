@@ -19,11 +19,11 @@ There is no additional intelligent event-monitoring agent and no per-enquiry app
 
 Receives customer messages, mock-provider updates, cancellations, clock advances, and reset commands.
 
-**Customer messages:** record the original text, customer, enquiry, and authoritative receipt time. Put work into that enquiry's session inbox. Also record a world event for the orchestrator. New or changed customer input conservatively marks allocation as needing review immediately, before an LLM has finished interpreting it. In our one-route world this may briefly pause new reservations across the route. It does not stop chat, investigation, quoting, or acceptance of an existing reservation.
+**Customer messages:** record original text, customer, enquiry and authoritative receipt time. Directly wake that enquiry and record an observable event for the orchestrator. Own unprocessed input prevents stale own action; another customer's pending input creates no global freeze.
 
 **External updates:** apply the selected business change through the appropriate handler. A booking cancellation, for example, changes a booking record; it does not directly overwrite a capacity total.
 
-Record the mutation, required review guard, and event in one transaction. If the change fails, there is no successful event. Reset uses a new run identity so old queued work or late model responses cannot affect the restored world.
+Record the mutation, relevant allocation revision change and event atomically. Reset changes run identity so old work cannot affect the restored world.
 
 ### B. Enquiry agents A, B, and so on — persistent tool-using sessions
 
@@ -66,11 +66,11 @@ Combines intelligent relevance routing and commercial allocation. Do not create 
 - Publish an allocation decision and addressed notifications into shared state in one operation, conditional on the allocation revision still being current.
 - Record a scheduled reconsideration or business waiting condition.
 
-**Outputs:** shared policy such as “A may quote but must wait to reserve C1; B may attempt reservation,” the evidence/reason for it, its validity conditions, and addressed work items for affected handlers.
+**Outputs:** actual current scoped restrictions and safe addressed instructions when a materially changed conclusion or particular reason warrants contact. Ordinary first input, assessment, quotes, holds and expiry require no routine instruction.
 
-A notification is a wake-up signal, not the decision's sole copy. A handler reads the stored decision. The policy itself does not consume volume: B must still call Reserve space successfully. If B never does, the orchestrator must not claim that B has a five-minute hold.
+A policy snapshot consumes no capacity. Added, changed and cleared restrictions notify affected active handlers atomically. Uninvolved handlers need no notice. Clearing restores local discretion; it does not reserve.
 
-When information is incomplete, the orchestrator can request evidence and record a bounded wait. It must not label B more profitable merely because its selling price is larger or costs are unknown. Completing a review with “waiting for B's estimate until a stated deadline” is different from leaving the system forever in a technical “review in progress” state.
+Unknown evidence may justify a particular needs_evidence restriction, but missing competitor assessments do not freeze ready enquiries. Do not infer profitability from selling price alone or wait for hypothetical future competitors.
 
 ### D. Shared state — authoritative database, accessed through tools
 
@@ -79,7 +79,7 @@ Contains:
 - Domain facts: enquiries, container departures, provider estimates, pricing policy, seeded demand profile.
 - Commercial records: separate quotes, reservations, and bookings.
 - Working proposals: candidate options, calculated contribution, evidence references, and unresolved facts.
-- Allocation state: whether review is required, current allocation revision, and applicable per-enquiry/container restrictions.
+- Allocation state: allocation revision and a complete sparse snapshot of applicable enquiry/container restrictions, with no global review flag.
 - Coordination state: agent session summaries, addressed inbox items, waiting conditions, and pending customer messages.
 - History: customer messages, short decision explanations, and committed events awaiting delivery.
 
@@ -91,11 +91,11 @@ No agent receives raw SQL or arbitrary-write access. The tool boundary determine
 
 These implement quote publication, reservation, booking, release, requirement updates, provider updates, and cancellation. Both agent tools and operator controls call these handlers rather than maintaining separate mutation logic.
 
-**Send quote:** validates the quote's own requirements, costs, terms, and price validity. Records a price-only quote and customer message. It is allowed while allocation is under review; it does not promise space. Material commercial changes are made visible to the orchestrator through a proposal/event, but quote publication is not conditional on the orchestrator clearing an allocation guard.
+**Send quote:** validate own requirements, costs, terms and price validity. Record a price-only quote and customer message without holding space. quote.sent is observable, never an approval gate or allocation revision feedback loop.
 
-**Reserve space:** within one transaction, checks that allocation review is resolved for the current revision, the enquiry/container is not blocked, the quoted terms and supporting facts are current, the shipment fits and meets timing/margin policy, and no duplicate hold exists. It then creates the reservation and records its confirmation event/message. There is no check-then-later-write race. A blocked call returns a reason and next condition, not a fake reservation.
+**Reserve space:** in one transaction check response-paired model basis and arrived notices, applicable current restrictions, own input, fresh terms/evidence, timing, margin, capacity and uniqueness. Missing policy is no orchestration veto, not guaranteed feasibility. A handler may proactively hold when warranted; honor quote-only instructions and never require every quote to become a hold.
 
-**Confirm booking:** checks the customer's acceptance, reservation identity, agreed quote, expiry, and duplicate processing. Converts held volume into booked volume. New competition or a global review flag cannot veto an existing commitment.
+**Confirm booking:** validate acceptance, reservation identity, agreed terms, receipt time and duplicate processing. Convert held volume once. Later competition or restrictions cannot veto an existing valid commitment.
 
 **Customer-message boundary:** price quotes and capacity/booking confirmations refer to actual records produced by these tools. General explanatory replies cannot themselves change capacity or constitute a recorded reservation. The system must not treat an LLM's claim that it reserved space as a successful tool result.
 
@@ -127,24 +127,17 @@ The agent never sees future scripted events. Reset restores selected starting da
 
 A live stream updates the Chats, Events, and Dashboard pages. The views read the same records; they do not independently calculate a different version of the world or optimistically claim capacity has been allocated.
 
-The Dashboard distinguishes working, waiting for a customer, waiting for provider evidence, and allocation review. Progress is an observed event or a short evidence-backed agent explanation, not a fabricated percentage or hidden chain of thought.
+The Dashboard distinguishes working and actual waiting reasons such as customer input, provider evidence, capacity or a particular restriction. Remove global review-pending blocking copy without changing the UI layout. Progress is an observed event or evidence-backed explanation, not a fabricated percentage.
 
-## 3. How the shared guard works without per-quote approval
+## 3. Sparse restrictions and local ownership
 
-There are two questions, deliberately separate:
+World.policy stores `restrictions`, reviewedAllocationRevision and summary. Each restriction has inquiryId, nullable containerId, action `wait` or `needs_evidence`, reason and optional revisitAt. Publish a complete changed snapshot, preserving unrelated entries. No positive grants, omitted-enquiry denial or aggregate grant validation exist.
 
-1. **Is allocation currently being reconsidered?** Code raises the review guard synchronously when relevant input changes, so protection does not depend on orchestrator response speed.
-2. **After review, who should wait and who may try reserving?** The orchestrator records that judgment in shared policy.
+Only an applicable current restriction blocks new acquisition through orchestration. Enquiries still check real business feasibility. Expected allocation revision prevents stale policy writes; it is not an approval signal.
 
-Keep one conservative shared allocation-review guard for the small schema. Any enquiry may briefly wait to acquire a new hold while changes are reviewed, but proposals and capacity compare only matching lanes. This is a concurrency choice, not a restriction on how many routes the data may contain. Investigation and price-only quoting continue; more elaborate per-lane locking is unnecessary here.
+Explicit reduced or empty publication clears restrictions and atomically notifies affected active handlers. `revisitAt` requests reconsideration on clock events, never automatic clearing. Clearing creates neither a hold nor a booking.
 
-The orchestrator can only publish its decision against the allocation revision it actually reviewed. If another event arrived, the old decision cannot clear the newer guard. It must read the latest facts and reconsider.
-
-A raw customer input cannot be silently skipped when clearing review: its handler must record that it has been interpreted, needs clarification, or changes nothing. This is not a requirement to wait for every missing provider estimate; the orchestrator can explicitly decide how to treat known uncertainty. A reservation for A additionally requires that A has no earlier unprocessed requirement-changing input. This prevents reserving A's old volume while a correction is still being interpreted.
-
-After selecting B, publishing a global “clear” flag alone is insufficient: A could race B to reserve. The decision must retain an explicit restriction on A for C1 while allowing B to try. That restriction needs a reason and a reconsideration condition, not an indefinite silent block. A successful B reservation is independently recorded and cannot later be preempted.
-
-This removes an explicit request/approval handshake. It does not remove central allocation policy from the reservation decision.
+After expiry, valid fresh interest plus local revalidation may create a new hold without orchestrator publication. Old or missing interest cannot renew. Expiry alone cannot justify a restriction.
 
 ## 4. What happens during an in-flight agent call
 
@@ -160,13 +153,13 @@ No model call runs inside a database transaction. Transactions protect short fac
 
 ## 5. Case 1, using these components
 
-1. A sends a request. Ingress persists it, marks allocation for review, and wakes A's handler. A investigates with tools and records its proposal. A may send a price-only quote but has not reserved anything.
-2. B sends a request before A has a reservation. Ingress immediately raises the review guard again; B's handler investigates. The dispatcher notifies the orchestrator even before B's full proposal is ready.
-3. If A calls Reserve space during this window, it gets “allocation under review.” A does not need to receive a personal interruption first for that check to work.
-4. B records a proposal. The orchestrator compares current facts. If B provides better contribution for the relevant capacity and is feasible, it publishes a current policy: B may reserve; A waits. It records notifications addressed to both handlers.
-5. B's handler reads the decision, sends or reuses a valid quote, and separately calls Reserve space. Successful reservation creates R-B1 with a five-minute deadline and sends a factual hold confirmation to B. Merely choosing B did not start the timer.
-6. B accepts R-B1 within the window. Confirm booking converts that hold exactly once. The allocation-review guard does not block this existing promise.
-7. Booking events update the Dashboard and reach the orchestrator, which decides what A's handler should tell A or whether another departure is worth checking.
+1. A's request directly wakes its handler. It independently interprets, assesses, quotes and may hold when warranted. No policy is required.
+2. B arrives during processing. Its handler investigates; the orchestrator observes without globally freezing A or issuing routine first-message instructions.
+3. If A's basis becomes stale, its reservation intent returns to context and a real model call. This does not await a future notice or positive grant.
+4. If actual comparison warrants a restriction before commitment, the orchestrator publishes it against the current revision, preserving unrelated restrictions and atomically notifying affected A.
+5. Unrestricted B independently revalidates and may acquire a real hold. Its actual reservation starts the timer, not policy publication.
+6. Timely B acceptance converts its valid hold once, regardless of later comparative changes.
+7. Subsequent events may warrant particular coordination or explicit restriction clearing. Normal progress does not require policy publication.
 
 If A reserved before B's request was recorded, this is a different case: A's hold must be honoured. We do not backdate B's arrival or retract A's commitment to obtain the desired demo outcome.
 
@@ -180,14 +173,14 @@ The provider is explicitly seeded/mock freight evidence; model decisions and too
 
 ## 7. Feedback loops, failure behavior, and verification targets
 
-- Material customer/evidence/proposal/capacity changes trigger review. Unchanged reads, progress entries, delivery acknowledgments, and the orchestrator publishing its own routing decision do not reopen the same review endlessly.
-- A read is not a new fact. Quote delivery is an observable event but does not reopen allocation review if it merely publishes an already-recorded proposal; genuinely changed commercial terms do. A quote event never counts as a reservation event.
+- Material changes advance allocation revisions for fresh model-basis checks. Unchanged reads, progress, delivery acknowledgments and policy publication do not create self-waking loops.
+- quote.sent is an observation, not an allocation gate or reservation event.
 - Deduplicate commands/events; persist notifications before acknowledging delivery. A retry cannot reserve or book twice.
-- If orchestration fails, new reservations remain blocked with a visible reason. Existing holds can still be accepted or expire. Do not silently bypass policy.
+- Orchestrator failure does not invent a global block. Existing applicable restrictions remain until explicitly cleared; unrestricted handlers retain local discretion. Surface actual failures.
 - Proposal freshness, allocation freshness, and customer-message freshness are separate: avoid freezing price-only quoting on an unrelated enquiry's change.
 - Replay case 1 with B arriving during A's model call and immediately before its reservation attempt. Both must prevent an outdated A reservation.
-- Prove that an outdated orchestrator result cannot clear a newer review guard.
+- Prove an outdated orchestrator result cannot overwrite a newer restriction snapshot.
 - Prove that A can send a quote while blocked from reserving, and that selecting B does not itself consume space.
-- Prove that acceptance during a new review honours B's existing hold, and that five-minute expiry releases only an unaccepted reservation.
+- Prove that later comparative changes do not block acceptance of B's valid hold, and that five-minute expiry releases only an unaccepted reservation.
 
 These are implementation acceptance targets. No application behavior has been implemented or exercised by this planning task.
